@@ -26,3 +26,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.tar
+*.tsbuildinfo
+*.exe

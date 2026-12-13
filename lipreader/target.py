@@ -49,19 +49,31 @@ class Input(ct.Structure):
     _fields_ = [("kind", win.DWORD), ("data", Payload)]
 
 
-def send(user, text):
-    # VK_BACK is used only on a range we selected and verified. No clipboard or Enter.
-    events = []
-    for char in text or "\b":
-        code = ord(char)
-        if text and not 32 <= code < 127:
-            raise UnsafeTarget("Only plain English text can be typed.")
-        for up in (0, 2):
-            key = Keyboard(0, code, 4 | up) if text else Keyboard(8, 0, up)
-            events.append(Input(1, Payload(key=key)))
+def _dispatch(user, events):
+    if not events:
+        return
     batch = (Input * len(events))(*events)
     if user.SendInput(len(events), batch, ct.sizeof(Input)) != len(events):
         raise UnsafeTarget("Windows blocked typing in this app.")
+
+
+def backspace(user, count: int):
+    # VK_BACK is used only on a range we verified immediately before deleting. No clipboard or Enter.
+    events = [Input(1, Payload(key=Keyboard(8, 0, up))) for _ in range(count) for up in (0, 2)]
+    _dispatch(user, events)
+
+
+def send(user, text):
+    if not text:
+        return
+    events = []
+    for char in text:
+        code = ord(char)
+        if not 32 <= code < 127:
+            raise UnsafeTarget("Only plain English text can be typed.")
+        for up in (0, 2):
+            events.append(Input(1, Payload(key=Keyboard(0, code, 4 | up))))
+    _dispatch(user, events)
 
 
 class Target:
@@ -77,16 +89,30 @@ class Target:
         self.client = comtypes.client.CreateObject(
             self.ui.CUIAutomation, interface=self.ui.IUIAutomation
         )
-        self.element = self.client.GetFocusedElement()
-        self._check()
-        handle = self.element.CurrentNativeWindowHandle
-        name = ct.create_unicode_buffer(64)
-        self.user.GetClassNameW(handle, name, len(name))
-        self.edit = handle if name.value.lower() == "edit" else None
-        if self.element.CurrentControlType not in (
+        allowed = (
             self.ui.UIA_EditControlTypeId,
             self.ui.UIA_DocumentControlTypeId,
-        ):
+            self.ui.UIA_GroupControlTypeId,
+            self.ui.UIA_CustomControlTypeId,
+        )
+        # Browsers enable UIA lazily on the first query, briefly returning the outer pane.
+        for attempt in range(8):
+            if self.user.GetForegroundWindow() != self.hwnd:
+                raise UnsafeTarget("Typing stopped when the active window changed.")
+            self.element = self.client.GetFocusedElement()
+            handle = self.element.CurrentNativeWindowHandle
+            name = ct.create_unicode_buffer(64)
+            self.user.GetClassNameW(handle, name, len(name))
+            self.edit = handle if name.value.lower() == "edit" else None
+            if self.edit or (
+                self.element.CurrentControlType in allowed
+                and self.element.GetCurrentPattern(self.ui.UIA_TextPatternId)
+            ):
+                break
+            if attempt < 7:
+                time.sleep(0.05)
+        self._check()
+        if not self.edit and self.element.CurrentControlType not in allowed:
             raise UnsafeTarget("Focus an editable text field before starting.")
         self.origin = self._caret()[0]
         self.written = ""
@@ -116,9 +142,10 @@ class Target:
             self._message(0x0D, size, buf)
             pos = start.value
             return Caret(buf[max(0, pos - 64) : pos], buf[pos : pos + 64].split("\0")[0]), pos
-        pattern = self.element.GetCurrentPattern(self.ui.UIA_TextPatternId).QueryInterface(
-            self.ui.IUIAutomationTextPattern
-        )
+        raw_pattern = self.element.GetCurrentPattern(self.ui.UIA_TextPatternId)
+        if not raw_pattern:
+            raise UnsafeTarget("Focus an editable text field before starting.")
+        pattern = raw_pattern.QueryInterface(self.ui.IUIAutomationTextPattern)
         selection = pattern.GetSelection()
         if selection.Length != 1:
             raise UnsafeTarget("Place a single caret in an editable field.")
@@ -127,15 +154,17 @@ class Target:
             raise UnsafeTarget("Clear the selection before dictating.")
         if caret.GetAttributeValue(self.ui.UIA_IsReadOnlyAttributeId) == True:
             raise UnsafeTarget("This field is read-only.")
-        if self.element.CurrentControlType == self.ui.UIA_EditControlTypeId:
-            value = self.element.GetCurrentPattern(self.ui.UIA_ValuePatternId)
-            if value:
-                field = value.QueryInterface(self.ui.IUIAutomationValuePattern)
-                if field.CurrentIsReadOnly:
-                    raise UnsafeTarget("This field is read-only.")
-                # Empty web inputs can expose the accessibility label as a range.
-                if not field.CurrentValue:
-                    return Caret("", ""), caret
+        value = self.element.GetCurrentPattern(self.ui.UIA_ValuePatternId)
+        if value:
+            field = value.QueryInterface(self.ui.IUIAutomationValuePattern)
+            if field.CurrentIsReadOnly:
+                raise UnsafeTarget("This field is read-only.")
+            # Empty web inputs can expose the accessibility label as a range.
+            if (
+                self.element.CurrentControlType == self.ui.UIA_EditControlTypeId
+                and not field.CurrentValue
+            ):
+                return Caret("", ""), caret
         left, right = caret.Clone(), caret.Clone()
         left.MoveEndpointByUnit(0, 0, -64)
         right.MoveEndpointByUnit(1, 0, 64)
@@ -145,7 +174,11 @@ class Target:
             left.MoveEndpointByRange(0, document, 0)
         if right.CompareEndpoints(1, document, 1) > 0:
             right.MoveEndpointByRange(1, document, 1)
-        return Caret(left.GetText(-1)[-64:], right.GetText(-1)[:64]), caret
+        left_text = left.GetText(-1)[-64:]
+        right_text = right.GetText(-1)[:64]
+        if not right_text.strip("\r\n"):
+            right_text = ""
+        return Caret(left_text, right_text), caret
 
     def _message(self, msg, wparam=0, lparam=0):
         result = ct.c_size_t()
@@ -180,7 +213,7 @@ class Target:
             if caret.GetText(-1) != remove:
                 raise UnsafeTarget("Could not verify the previous draft.")
             self._check()
-            caret.Select()
+            backspace(self.user, len(remove))
         if not self.edit:
             self._check()
             send(self.user, insert)

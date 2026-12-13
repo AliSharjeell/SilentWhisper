@@ -1,8 +1,16 @@
+<div align="center">
+
 # Silent Whisper
 
 **Speak silently into your webcam and watch words stream straight into any text box — 100% locally, with zero microphone and zero cloud.**
 
 Silent Whisper turns your laptop webcam into a private, real-time English dictation tool. Mouth words silently in a noisy café, a quiet library, a shared office, or outdoors: a floating macOS-style notch appears at the top of your screen, reads your lips on CPU, and streams the text directly into whatever app you have focused.
+
+<br />
+
+<img src="docs/demo.gif" alt="Silent Whisper demo showing the floating MacBook-style notch streaming words live while reading lips from a muted webcam" width="840" />
+
+</div>
 
 ---
 

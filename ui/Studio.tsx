@@ -60,6 +60,11 @@ function Transcript({session:s}: {session:Session}) {
     <footer><span>{count} {count === 1 ? "word" : "words"}</span>
       {s.latency > 0 && <span>{s.latency} ms decode</span>}
       <span className="spacer"/>{s.draft && "Live draft"}
+      {s.learned && <span className="typing">Correction saved on this device</span>}
+      {s.example && s.text.trim() && (s.text === s.example ?
+        <span>Edit this phrase to teach a correction</span> :
+        <button className="typing" title="Save a local text correction for future recognition"
+          onClick={s.correct}><Check size={14}/> Save correction</button>)}
     </footer>
   </section>
 }

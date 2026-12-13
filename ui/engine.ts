@@ -28,7 +28,8 @@ export type Update = Frame |
   { type: "ready", replay: boolean } |
   { type: "started", mode: Mode, shortcut: string } |
   { type: "caption", text: string, final: boolean, ms: number } |
-  { type: "done", text: string } |
+  { type: "done", text: string, canLearn: boolean } |
+  { type: "learned" } |
   { type: "warning" | "error" | "offline", message: string } |
   { type: "bound" | "stopping" | "tracking" }
 
@@ -55,6 +56,8 @@ export function useEngine() {
   const [latency, setLatency] = useState(0)
   const [since, setSince] = useState(0)
   const [writing, setWriting] = useState(false)
+  const [example, setExample] = useState("")
+  const [learned, setLearned] = useState(false)
 
   useEvents(event => {
     switch(event.type) {
@@ -62,6 +65,8 @@ export function useEngine() {
         setEngine(s => ({...s, ready: true, replay: event.replay}))
         break
       case "started":
+        setExample("")
+        setLearned(false)
         setNotice("")
         setText("")
         setFrame(undefined)
@@ -72,6 +77,11 @@ export function useEngine() {
         break
       case "bound": setWriting(true); break
       case "tracking": break
+      case "learned":
+        setNotice("")
+        setLearned(true)
+        setExample("")
+        break
       case "preview": setFrame(event); break
       case "caption":
         setText(event.text)
@@ -81,7 +91,10 @@ export function useEngine() {
       case "stopping": setEngine(s => ({...s, stopping: true})); break
       case "offline":
       case "done":
-        if (event.type === "done") setText(event.text)
+        if (event.type === "done") {
+          setText(event.text)
+          if (event.canLearn) setExample(event.text)
+        }
         setDraft(false)
         setWriting(false)
         setFrame(undefined)
@@ -118,8 +131,11 @@ export function useEngine() {
     const request = engine.mode ? invoke("stop") : invoke("test", {replay})
     request.catch(error => setNotice(String(error)))
   }
+  function correct() {
+    invoke("correct", {text}).catch(error => setNotice(String(error)))
+  }
   return {settings, engine, notice, frame, text, since, draft, latency, writing,
-    toggle, setText, setNotice, save}
+    toggle, setText, setNotice, save, correct, example, learned}
 }
 
 export type Session = ReturnType<typeof useEngine>

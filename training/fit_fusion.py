@@ -37,7 +37,7 @@ def run(folder: Path, output: Path):
     print("Fusion training examples", len(train), "validation", len(dev))
     names = (*FEATURES, "neural")
     models = {}
-    for reg in (0.002, 0.01, 0.05):
+    for reg in (0.002, 0.01, 0.05, 0.1, 0.2, 0.5):
         params = fit(train, reg=reg)
         models[f"learned-{reg}"] = params
     for coefficient in (0.18, 0.25, 0.35, 0.5):

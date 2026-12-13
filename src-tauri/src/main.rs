@@ -123,7 +123,7 @@ fn main() {
         )
         .manage(Shared::default())
         .setup(|app| {
-            app.manage(preferences::load(app.handle()));
+            app.manage(Mutex::new(preferences::load(app.handle())));
             let menu = MenuBuilder::new(app)
                 .text("show", "Open Webcam to Text")
                 .separator()

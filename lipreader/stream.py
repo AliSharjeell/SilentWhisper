@@ -45,9 +45,10 @@ class Window:
         # Keep drafts fast. At an overlap boundary use word timestamps, so
         # sentence-level reranking cannot bring back an already committed word.
         if english and words and not self.start and self.stop is None:
-            if not self.whisper and english.ranker:
+            ranker = getattr(english, "ranker", None)
+            if not self.whisper and ranker:
                 scorer = english.scores if self.final else None
-                ranked = english.ranker.read(log_probs, reader.tokens, scorer) or ranked
+                ranked = ranker.read(log_probs, reader.tokens, scorer) or ranked
             elif self.final:
                 ranked = (
                     english.choose(candidates(log_probs, reader.tokens), whisper=self.whisper)

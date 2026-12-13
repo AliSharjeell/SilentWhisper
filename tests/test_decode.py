@@ -48,3 +48,30 @@ def test_overlap_uses_word_start_and_never_reranks_partial_windows():
     right = Window(crops, True, start=3).recognize(FakeReader(), object())
     assert (left.raw, right.raw) == ("faster", "now")
     assert Window(crops, False).recognize(FakeReader(), object()).ranked == "faster now"
+
+
+def test_draft_uses_lexical_ranker_without_neural_scoring():
+    calls = []
+
+    class FakeReader:
+        tokens = VOCAB
+
+        def predict(self, crops):
+            return logits([0, 2, 2, 3, 0, 4, 0])
+
+    class FakeRanker:
+        def read(self, log_probs, tokens, scorer=None):
+            calls.append(scorer is not None)
+            return "faster now"
+
+    class FakeEnglish:
+        ranker = FakeRanker()
+
+        def scores(self, texts):
+            raise AssertionError("Drafts must not run neural scoring")
+
+    crops = np.zeros((7, 88, 88))
+    assert Window(crops, False).recognize(FakeReader(), FakeEnglish()).ranked == "faster now"
+    assert Window(crops, True).recognize(FakeReader(), FakeEnglish()).ranked == "faster now"
+    assert Window(crops, True, start=3).recognize(FakeReader(), FakeEnglish()).raw == "now"
+    assert calls == [False, True]

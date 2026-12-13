@@ -30,8 +30,9 @@ pub fn load(app: &AppHandle) -> Settings {
             theme: "dark".into(),
             mirror: true,
         });
+    let requested = settings.shortcut.clone();
     settings.shortcut = [
-        settings.shortcut.as_str(),
+        requested.as_str(),
         "Ctrl+Space",
         "Ctrl+Shift+Space",
         "Alt+Shift+Space",

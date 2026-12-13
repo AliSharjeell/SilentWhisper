@@ -37,7 +37,7 @@ def train(folder, output, epochs, whisper_weight):
     vocab = {piece: i for i, piece in enumerate(tokens)}
     processor = spm.SentencePieceProcessor(model_file=str(DATA / "unigram.model"))
     table = token_features(tokens)
-    train_set, dev_set = [], []
+    train_set, dev_set, whispers = [], [], []
     counts, frames = Counter(), Counter()
     groups = set()
     for path in sorted(folder.glob("*.npz")):
@@ -51,7 +51,10 @@ def train(folder, output, epochs, whisper_weight):
                 counts["skipped"] += 1
                 continue
             sample = example(item, table, target)
-            if split == "dev":
+            if group.startswith("whisper/") and int(path.stem[:8], 16) % 6 == 0:
+                whispers.append(sample)
+                domain = "whisper_dev"
+            elif split == "dev":
                 dev_set.append(sample)
                 domain = "dev"
             else:
@@ -65,7 +68,7 @@ def train(folder, output, epochs, whisper_weight):
                 train_set.extend([sample] * copies)
             counts[domain] += 1
             frames[domain] += len(sample.inputs)
-    if not dev_set or not train_set:
+    if not dev_set or not train_set or not whispers:
         raise ValueError("Both training and validation groups are required")
     print("Unique clips", dict(counts), "training groups", len(groups), "frames", dict(frames))
     model = network()
@@ -87,12 +90,17 @@ def train(folder, output, epochs, whisper_weight):
                 optimizer.step()
                 losses.append(loss.item())
         model.eval()
-        with torch.no_grad():
-            dev = sum(batch_loss(model, b).item() * len(b) for b in batches(dev_set, 24))
-        dev /= len(dev_set)
-        print(f"Epoch {epoch} | train {np.mean(losses) if losses else 0:.5f} | dev {dev:.5f}", flush=True)
-        if dev < best:
-            best = dev
+        def validate(rows):
+            with torch.no_grad():
+                return sum(batch_loss(model, b).item() * len(b) for b in batches(rows, 24)) / len(rows)
+
+        dev, whisper = validate(dev_set), validate(whispers)
+        print(f"Epoch {epoch} | train {np.mean(losses) if losses else 0:.5f} | "
+              f"spoken {dev:.5f} | whisper {whisper:.5f}", flush=True)
+        # Select for whispered recognition while retaining a spoken-speech guardrail.
+        score = whisper + dev
+        if score < best:
+            best = score
             export(model, output / "best.npz")
         export(model, output / f"epoch-{epoch}.npz")
 

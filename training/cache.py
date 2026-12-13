@@ -2,6 +2,8 @@
 
 import argparse
 import hashlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import perf_counter
 
@@ -46,21 +48,33 @@ def restore(item, size: int):
     return result
 
 
+def build(source, reader, folder, streams=1):
+    """Bound pending crops. Concurrent streams share the same ONNX weight buffers."""
+    clips = silent(source) if source.is_dir() else talks(source)
+    start = perf_counter()
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=streams) as pool:
+        for i, clip in enumerate(clips, start=1):
+            pending.append(pool.submit(encode, clip, reader, folder))
+            if len(pending) >= streams + 1:
+                pending.popleft().result()
+            if i % 50 == 0:
+                print(f"{source.name}: {i} videos after {perf_counter() - start:.1f}s", flush=True)
+        for job in pending:
+            job.result()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path, nargs="+")
     parser.add_argument("--folder", type=Path, default=Path(".local/ctc"))
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--streams", type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     args.folder.mkdir(exist_ok=True, parents=True)
     reader = Reader(threads=args.threads)
-    start = perf_counter()
     for source in args.sources:
-        clips = silent(source) if source.is_dir() else talks(source)
-        for i, clip in enumerate(clips, start=1):
-            encode(clip, reader, args.folder)
-            if i % 50 == 0:
-                print(f"{source.name}: {i} videos after {perf_counter() - start:.1f}s", flush=True)
+        build(source, reader, args.folder, args.streams)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,8 @@ class Clip:
 
     @property
     def split(self):
+        if self.group == "benchmark":
+            return "test"
         if self.group.startswith("whisper/"):
             return self.group.split("/")[-1]
         # Keep all clips from the same source talk together.

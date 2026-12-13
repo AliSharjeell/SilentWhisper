@@ -143,13 +143,13 @@ fn main() {
         .setup(|app| {
             app.manage(Mutex::new(preferences::load(app.handle())));
             let menu = MenuBuilder::new(app)
-                .text("show", "Open Webcam to Text")
+                .text("show", "Open Silent Whisper")
                 .separator()
                 .text("quit", "Quit")
                 .build()?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Webcam to Text")
+                .tooltip("Silent Whisper")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -195,7 +195,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("Unable to open Webcam to Text");
+        .expect("Unable to open Silent Whisper");
     app.run(|app, event| {
         if matches!(event, RunEvent::Exit) {
             app.state::<Shared>().lock().unwrap().shutdown();

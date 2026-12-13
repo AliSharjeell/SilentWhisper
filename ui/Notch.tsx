@@ -49,6 +49,6 @@ export function Notch() {
       <span className="island-text"><span>{text || message}</span></span>
       {!done && since > 0 && <Timer since={since}/>}
     </div>
-    {warn && <div className="island-warning">Typing paused · Review in Webcam to Text</div>}
+    {warn && <div className="island-warning">Typing paused · Review in Silent Whisper</div>}
   </div>
 }

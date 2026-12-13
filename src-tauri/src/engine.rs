@@ -29,7 +29,7 @@ fn root() -> Result<PathBuf, String> {
     exe.ancestors()
         .find(|dir| dir.join("lipreader/bridge.py").is_file())
         .map(PathBuf::from)
-        .ok_or_else(|| "Keep the app inside the Webcam to Text project folder.".into())
+        .ok_or_else(|| "Keep the app inside the Silent Whisper project folder.".into())
 }
 
 impl Engine {

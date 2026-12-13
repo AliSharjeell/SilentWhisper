@@ -1,4 +1,4 @@
-# Webcam to Text
+# Silent Whisper
 
 Mouth English words to a laptop webcam and watch the draft update in a focused Windows text field. A Tauri app runs a local visual decoder with no microphone.
 
@@ -39,7 +39,7 @@ npm run release
 
 The executable expects the project, Python environment and local models together. After native or frontend changes, quit the app and run `npm run release` again. For a development build use `npm start`. The earlier standalone Python viewer remains available via `uv run python -m lipreader app`. If the camera fails to open, check Windows camera access for desktop apps and close other camera programs.
 
-Run `.\scripts\install-shortcut.ps1` after the release build to add **Webcam to Text** to the current user's Windows Start menu. The shortcut points to this checkout. Keep the project in place.
+Run `.\scripts\install-shortcut.ps1` after the release build to add **Silent Whisper** to the current user's Windows Start menu. The shortcut points to this checkout. Keep the project in place.
 
 ## Replay and integrate
 

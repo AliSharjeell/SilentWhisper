@@ -6,11 +6,11 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'Build the app with npm run release first.'
 }
 $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
-$shortcutPath = Join-Path $programs 'Webcam to Text.lnk'
+$shortcutPath = Join-Path $programs 'Silent Whisper.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 if ((Test-Path -LiteralPath $shortcutPath) -and $shortcut.TargetPath -ne $executable) {
-    throw 'A different app already owns the Webcam to Text shortcut.'
+    throw 'A different app already owns the Silent Whisper shortcut.'
 }
 $shortcut.TargetPath = $executable
 $shortcut.WorkingDirectory = $projectRoot

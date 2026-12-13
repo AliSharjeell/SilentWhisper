@@ -33,7 +33,7 @@ function App() {
   return <div className="shell">
     <aside>
       <div className="sidebar">
-        <div data-tauri-drag-region className="brand"><img src={logo} draggable={false} alt=""/>Webcam to Text</div>
+        <div data-tauri-drag-region className="brand"><img src={logo} draggable={false} alt=""/>Silent Whisper</div>
         <nav>{pages.map(({label,icon:Icon}, i) =>
           <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}

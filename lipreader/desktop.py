@@ -72,7 +72,7 @@ class App:
         self.running = False
         self.closing = False
         self.last = None
-        root.title("Webcam to Text")
+        root.title("Silent Whisper")
         root.configure(bg=PAPER)
         root.geometry("1020x530")
         root.minsize(850, 495)
@@ -86,7 +86,7 @@ class App:
     def layout(self):
         header = tk.Frame(self.root, bg=PAPER)
         header.pack(fill="x", padx=26, pady=(20, 18))
-        label(header, "Webcam to Text", 20, bold=True).pack(side="left")
+        label(header, "Silent Whisper", 20, bold=True).pack(side="left")
         self.power = button(header, "Stop camera", self.toggle, True)
         self.power.pack(side="right")
         self.whisper_control = tk.BooleanVar(self.root, value=self.whisper.is_set())
@@ -231,7 +231,7 @@ class App:
             if isinstance(event, Caption):
                 self.caption(event)
             elif isinstance(event, Exception) and not self.closing:
-                messagebox.showerror("Webcam to Text", str(event), parent=self.root)
+                messagebox.showerror("Silent Whisper", str(event), parent=self.root)
             elif event == "opening":
                 self.screen.itemconfigure(
                     self.notice, text="Opening video…" if self.video else "Opening camera…"

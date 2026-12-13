@@ -1,33 +1,8 @@
 import { Button } from "glisse"
-import { Check, Copy, FlipHorizontal2, LoaderCircle, Maximize, Minimize, Play, ScanFace, Square, Trash2, Video, VideoOff } from "lucide-react"
-import { memo, useEffect, useRef, useState } from "react"
+import { Check, Copy, FlipHorizontal2, LoaderCircle, Maximize, Minimize, ScanFace, Square, Trash2, Video, VideoOff } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { Timer } from "./Notch"
 import type { Session } from "./engine"
-
-const Field = memo(function Field() {
-  return <svg className="aurora" viewBox="0 0 840 360" preserveAspectRatio="none" aria-hidden>
-    <defs>
-      <linearGradient id="a" x1="0" y1="0" x2="1" y2=".25">
-        <stop stopColor="#2cc1ac" stopOpacity=".08"/>
-        <stop offset=".22" stopColor="#65fce3"/>
-        <stop offset=".55" stopColor="#40bfed" stopOpacity=".24"/>
-        <stop offset=".85" stopColor="#8aa2ff"/>
-        <stop offset="1" stopColor="#8090ff" stopOpacity=".15"/>
-      </linearGradient>
-      <filter id="blur"><feGaussianBlur stdDeviation="12"/></filter>
-      <g id="waves" stroke="url(#a)" strokeWidth=".85" fill="none">
-        {Array.from({length:60}, (_,i) => {
-          const f=i/60, h=Math.sin(f*Math.PI)
-          return <path key={i} opacity={.22 + h*.56} d={
-            "M-60 "+(235-i*1.6)+" C145 "+(180+i*3)+" 148 "+(22-i*.8)+" 322 "+(131+i*2.1)+
-            " S560 "+(382-f*46)+" 670 "+(153-h*99)+" S810 "+(185-i)+" 930 "+(130+i*2)}/>
-        })}
-      </g>
-    </defs>
-    <use href="#waves" filter="url(#blur)" opacity=".74"/>
-    <use href="#waves"/>
-  </svg>
-})
 
 function Transcript({session:s}: {session:Session}) {
   const [copied, setCopied] = useState(false)
@@ -69,7 +44,7 @@ function Transcript({session:s}: {session:Session}) {
   </section>
 }
 
-export function Studio({session:s, testing}: {session:Session, testing:boolean}) {
+export function Studio({session:s}: {session:Session}) {
   const [large, setLarge] = useState(false)
   const {engine:e, frame:f, settings:p} = s
   const active = !!e.mode
@@ -81,10 +56,10 @@ export function Studio({session:s, testing}: {session:Session, testing:boolean})
     return () => window.removeEventListener("keydown", close)
   }, [])
   const status = !active ? "Camera off" : e.stopping ? "Finishing" : !f ? "Opening camera" :
-    e.mode === "replay" ? "Replay" : e.mode === "test" ? "Test mode" : "Dictating"
+    e.mode === "live" ? "Dictating" : "Camera preview"
   return <div className="studio">
     <section className={"camera" + (large ? " expanded" : "")}>
-      {!f ? <Field/> : <div className="view" style={{aspectRatio:"16/9"}}>
+      {f && <div className="view" style={{aspectRatio:"16/9"}}>
         <img alt="Live camera preview" src={"data:image/jpeg;base64," + f.jpg}
           style={{transform:p.mirror ? "scaleX(-1)" : undefined}}/>
         {f.center && <span className={"reticle" + (f.active ? " speaking" : "")}
@@ -103,9 +78,7 @@ export function Studio({session:s, testing}: {session:Session, testing:boolean})
       </header>
       {!active && <div className="start">
         <Button size="lg" className="camera-start" icon={<Video size={18}/>} disabled={busy}
-          onClick={() => s.toggle()}>{testing ? "Start test" : "Preview camera"}</Button>
-        {testing && e.replay && <button className="replay" onClick={() => s.toggle(true)} disabled={busy}>
-          <Play size={13} fill="currentColor"/> Replay test.mp4</button>}
+          onClick={() => s.toggle()}>Preview camera</Button>
       </div>}
       {waiting && <LoaderCircle className="spin" size={28}/>}
       {active && <footer>

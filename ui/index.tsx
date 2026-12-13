@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Switch } from "glisse"
 import {
-  AudioLines, CircleAlert, Cpu, FlaskConical, Globe2, Keyboard, Minus, Settings2,
+  AudioLines, CircleAlert, Cpu, Globe2, Keyboard, Minus, Settings2,
   Square, Waves, X
 } from "lucide-react"
 import { useEngine } from "./engine"
@@ -15,7 +15,6 @@ import "./style.css"
 
 const pages = [
   {label:"Dictation", icon:AudioLines},
-  {label:"Test mode", icon:FlaskConical},
   {label:"Settings", icon:Settings2}
 ]
 const win = getCurrentWindow()
@@ -26,8 +25,7 @@ function App() {
   const {engine:e, settings:p} = s
   const alert = e.failure || s.notice
   useEffect(() => {
-    if (e.mode === "live") setPage(0)
-    if (e.mode === "test" || e.mode === "replay") setPage(1)
+    if (e.mode) setPage(0)
   }, [e.mode])
   return <div className="shell">
     <aside>
@@ -36,8 +34,7 @@ function App() {
         <nav>{pages.map(({label,icon:Icon}, i) =>
           <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}
-            {((i === 0 && e.mode === "live") || (i === 1 && (e.mode === "test" || e.mode === "replay"))) &&
-              <i className="dot"/>}
+            {i === 0 && !!e.mode && <i className="dot"/>}
           </button>)}</nav>
         <div className="spacer" data-tauri-drag-region/>
         <div className="quick">
@@ -67,15 +64,15 @@ function App() {
           <h1>{pages[page].label}</h1>
           <span className="language"><Globe2 size={15}/>English</span>
         </header>
-        {page !== 2 && <div className="hint">{page === 1 ?
-          "Test your camera or replay a clip. Text stays in this window." :
-          e.mode === "live" ? <>Press <Keys shortcut={p.shortcut}/> again to finish this paragraph.</> :
+        {page === 0 && <div className="hint">{e.mode === "live" ?
+          <>Press <Keys shortcut={p.shortcut}/> again to finish this paragraph.</> :
+          e.mode ? "Camera preview active. Text stays in this window." :
           p.shortcut ? <>Focus a text field and press <Keys shortcut={p.shortcut}/> to start dictating.</> :
           "Set a global shortcut in the sidebar to enable dictation."}</div>}
         {alert && <div className="notice"><CircleAlert size={17}/>{alert}
           {!e.failure && <button className="icon" aria-label="Dismiss" onClick={() => s.setNotice("")}><X size={14}/></button>}
         </div>}
-        {page === 2 ? <Settings session={s}/> : <Studio session={s} testing={page === 1}/>}
+        {page === 1 ? <Settings session={s}/> : <Studio session={s}/>}
       </div>
     </main>
   </div>

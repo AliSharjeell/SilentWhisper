@@ -1,13 +1,11 @@
 .studio { display: grid; grid-template-rows: minmax(190px, 1.85fr) minmax(145px, 1fr);
   gap: 18px; min-height: 0; flex: 1; }
 .camera { isolation: isolate; overflow: hidden; position: relative; display: grid; place-items: center;
-  border-radius: 23px; color: white; background: radial-gradient(ellipse at 14% 65%, #174340aa, transparent 45%),
-  radial-gradient(ellipse at 83% 53%, #1d295999, transparent 42%), #090f16; }
+  border-radius: 23px; color: white; background: #121215; }
 .camera::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-  border: 1px solid #ffffff21; background: linear-gradient(#02050957, transparent 28%, transparent 70%, #03050769); }
+  border: 1px solid #ffffff18; }
 .camera.expanded { position: fixed; inset: 42px 14px 14px; z-index: 10; box-shadow: 0 0 0 100vw #000a; }
-.aurora, .view { position: absolute; width: 100%; height: 100%; z-index: -1; }
-.view { width: auto; max-width: 100%; height: auto; max-height: 100%; display: grid; place-items: center; }
+.view { position: absolute; width: auto; max-width: 100%; height: auto; max-height: 100%; z-index: -1; display: grid; place-items: center; }
 .view img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .reticle { position: absolute; width: 16%; height: 16%; transform: translate(-50%,-50%);
   border: 2px solid #ffffffe6; border-radius: 12px; transition: all .09s; filter: drop-shadow(0 1px 1px #0006);
@@ -26,9 +24,6 @@
   font-weight: 615; height: 44px; font-size: 15px; border-radius: 24px;
   box-shadow: inset 0 1px 0 white, 0 8px 21px #0004, 0 0 45px #83f9e532; }
 .start .camera-start:hover:enabled { background-color: white; }
-.start .replay { color: #fffe; font-size: 13px; border-radius: 20px;
-  padding: 7px 14px; background: #0b1118ba; border: 1px solid #ffffff24; backdrop-filter: blur(9px); }
-.start .replay:hover { background: #1d2f39; }
 .stop { height: 38px; padding: 0 18px; position: absolute; left: 50%; transform: translateX(-50%); background: #09090bc9; }
 .stop svg { color: #ff968e; }
 .stop:hover { background: #381411; }

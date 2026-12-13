@@ -1,11 +1,16 @@
 """Features for training and serving a visual English hypothesis ranker."""
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
 from .beam import candidates
+from .terms import Terms
 from .vocabulary import Vocabulary
+
+WEIGHTS = Path(__file__).with_name("ranking.json")
 
 FEATURES = (
     "visual",
@@ -84,3 +89,33 @@ def alternatives(logp, tokens, width=48):
     if not options:
         return []
     return [(text, score) for text, score in options if score >= options[0][1] - 6]
+
+
+class Ranker:
+    def __init__(self, path=WEIGHTS):
+        config = json.loads(path.read_text(encoding="utf-8"))
+        self.shortlist = np.array([config["shortlist"][name] for name in FEATURES])
+        self.final = np.array([config["final"][name] for name in (*FEATURES, "neural")])
+        self.vocab = Vocabulary()
+        self.terms = Terms()
+
+    def choose(self, choices, frames, scorer=None):
+        if not choices:
+            return ""
+        if len(choices) == 1:
+            return choices[0][0]
+        rows = features(self.vocab, choices, frames)
+        bonuses = np.array([self.terms.bonus(t) for t, _ in choices])
+        priority = rows @ self.shortlist + bonuses
+        ids = np.argsort(-priority, kind="stable")[:8]
+        ids = ids[priority[ids] >= priority.max() - 5]
+        texts = [choices[i][0] for i in ids]
+        if scorer is None or len(texts) == 1 or max(map(len, texts)) > 160:
+            return texts[0]
+        language = scorer(texts) + 4 * rows[ids, 1]
+        combined = rows[ids] @ self.final[:-1] + self.final[-1] * language + bonuses[ids]
+        return texts[int(combined.argmax())]
+
+    def read(self, logp, tokens, scorer=None):
+        choices = alternatives(logp, tokens, width=48 if scorer else 12)
+        return self.choose(choices, len(logp), scorer)

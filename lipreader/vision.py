@@ -30,6 +30,10 @@ class Tracker:
         self.mesh.close()
 
     def track(self, frame: np.ndarray) -> Mouth | None:
+        points = self.landmarks(frame)
+        return self.crop(frame, points) if points is not None else None
+
+    def landmarks(self, frame: np.ndarray) -> np.ndarray | None:
         height, width = frame.shape[:2]
         small = frame
         if width > 640:
@@ -38,8 +42,7 @@ class Tracker:
         if not faces:
             self.eye_vector = self.offset = None
             return None
-        points = np.array([(p.x * width, p.y * height) for p in faces[0].landmark])
-        return self.crop(frame, points)
+        return np.array([(p.x * width, p.y * height) for p in faces[0].landmark])
 
     def crop(self, frame: np.ndarray, points: np.ndarray) -> Mouth | None:
         left, right = points[[33, 133]].mean(axis=0), points[[362, 263]].mean(axis=0)

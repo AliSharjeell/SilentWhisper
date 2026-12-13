@@ -24,11 +24,14 @@ def clip(path: Path) -> list[Mouth | None]:
 def whole(mouths: list[Mouth | None]) -> Window:
     # Hold the nearest valid image for the short gaps inside a labeled phrase.
     good = np.flatnonzero([m is not None for m in mouths])
-    indices = np.arange(len(mouths))
+    if not good.size:
+        raise ValueError("No visible face in clip")
+    images = []
     for i, mouth in enumerate(mouths):
         if mouth is None:
-            indices[i] = good[np.argmin(abs(good - i))]
-    return Window(np.stack([mouths[int(i)].image for i in indices]), True)
+            mouth = mouths[good[np.argmin(abs(good - i))]]
+        images.append(mouth.image)
+    return Window(np.stack(images), True)
 
 
 def endpoints(mouths: list[Mouth | None]) -> list[Window]:

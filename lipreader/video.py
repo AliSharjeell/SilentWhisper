@@ -1,12 +1,13 @@
 """Decode only video frames and sample by presentation time."""
 
 from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from .model import FPS
+from .model import FPS, MAX_FRAMES
 from .vision import Mouth, Tracker
 
 
@@ -53,6 +54,7 @@ def sample(
 def extract(path: Path) -> list[Mouth | None]:
     tracker = Tracker()
     try:
-        return [tracker.track(frame) if frame is not None else None for _, frame in sample(frames(path))]
+        samples = islice(sample(frames(path)), MAX_FRAMES + 1)
+        return [tracker.track(frame) if frame is not None else None for _, frame in samples]
     finally:
         tracker.close()

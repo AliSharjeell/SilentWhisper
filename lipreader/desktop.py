@@ -70,6 +70,12 @@ class App:
         label(header, "Webcam to Text", 20, bold=True).pack(side="left")
         self.power = button(header, "Stop camera", self.toggle, True)
         self.power.pack(side="right")
+        self.pinned = tk.BooleanVar(self.root)
+        tk.Checkbutton(
+            header, text="Keep on top", variable=self.pinned, bg=PAPER,
+            activebackground=PAPER, fg=INK, font=(FONT, 10), cursor="hand2",
+            command=lambda: self.root.attributes("-topmost", self.pinned.get()),
+        ).pack(side="right", padx=(0, 14))
         label(header, "English    /    On device", 10, MUTED).pack(side="right", padx=20)
 
         panes = tk.Frame(self.root, bg=PAPER)
@@ -118,7 +124,8 @@ class App:
         )
         self.text.pack(fill="both", expand=True, padx=20, pady=4)
         self.text.bind("<Configure>", lambda e: self.draft.configure(wraplength=e.width))
-        self.footer = label(self.root, "No microphone or recording.    Ctrl + Enter toggles the camera.    Ctrl + Shift + C copies text.", 10, MUTED)
+        self.instructions = "No microphone or recording.    Ctrl + Enter toggles the camera.    Ctrl + Shift + C copies text."
+        self.footer = label(self.root, self.instructions, 10, MUTED)
         self.footer.pack(fill="x", padx=26, pady=(12, 16))
 
     def center(self, event):
@@ -197,7 +204,12 @@ class App:
             self.text.see("end")
             self.last = (event.prediction.raw, text)
             self.teach.configure(state="normal")
-            self.footer.configure(text="Review before copying. Green text is a draft and can change.")
+            raw = sentence(event.prediction.raw)
+            if raw and raw != text:
+                alternative = raw if len(raw) <= 78 else raw[:77] + "…"
+                self.footer.configure(text=f"Before corrections    /    {alternative}")
+            else:
+                self.footer.configure(text="Review before copying. Green text is a draft and can change.")
 
     def copy(self):
         text = self.text.get("1.0", "end-1c").strip()
@@ -214,6 +226,7 @@ class App:
         self.last = None
         self.teach.configure(state="disabled")
         self.latency.configure(text="")
+        self.footer.configure(text=self.instructions)
 
     def correct(self):
         if not self.last:
@@ -229,7 +242,7 @@ class App:
         if not corrected or not corrected.strip():
             return
         corrected = corrected.strip()
-        if self.last == (raw, previous) and self.text.get("end-2l linestart", "end-1c").endswith(previous):
+        if self.last == (raw, previous) and self.text.get("end-1c linestart", "end-1c") == previous:
             self.text.delete(f"end-1c-{len(previous)}c", "end-1c")
             self.text.insert("end", corrected)
             self.last = (raw, corrected)
@@ -242,7 +255,12 @@ class App:
 
     def close(self):
         self.stop.set()
-        self.root.destroy()
+        self.root.withdraw()
+        # Give native capture and inference time to release their resources.
+        if self.running:
+            self.root.after(100, self.close)
+        else:
+            self.root.destroy()
 
 
 def show(threads: int, camera: int, video: Path | None):

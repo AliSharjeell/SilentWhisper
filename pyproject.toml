@@ -9,6 +9,7 @@ dependencies = [
     "onnxruntime>=1.22,<2",
     "opencv-contrib-python>=4.10,<4.12",
     "pillow>=11,<13",
+    "tokenizers>=0.22,<0.24",
 ]
 
 [dependency-groups]

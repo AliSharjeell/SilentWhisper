@@ -1,6 +1,7 @@
 """Run the English visual-only Auto-AVSR CTC encoder on CPU."""
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -13,26 +14,43 @@ SIDE = 88
 MAX_FRAMES = 500
 
 
-def greedy(log_probs: np.ndarray, tokens: list[str]) -> str:
-    """Merge adjacent repeats before removing CTC blanks and special symbols."""
+@dataclass(frozen=True)
+class Word:
+    text: str
+    frame: int
+    score: float
+
+
+def decode(log_probs: np.ndarray, tokens: list[str]) -> list[Word]:
+    """Keep first-piece timestamps so overlapping windows can share context."""
     path = log_probs.argmax(axis=-1)
-    pieces = []
+    words = []
     last = None
-    for token in path:
+    for frame, token in enumerate(path):
         if token != last and 1 < token < len(tokens) - 1:
-            pieces.append(tokens[token])
+            piece = tokens[token].lower()
+            score = float(np.exp(log_probs[frame, token]))
+            if words and not piece.startswith("▁"):
+                previous = words.pop()
+                words.append(Word(previous.text + piece, previous.frame, min(previous.score, score)))
+            else:
+                words.append(Word(piece.removeprefix("▁"), frame, score))
         last = token
-    return "".join(pieces).replace("▁", " ").strip().lower()
+    return [word for word in words if word.text]
+
+
+def greedy(log_probs: np.ndarray, tokens: list[str]) -> str:
+    return " ".join(word.text for word in decode(log_probs, tokens))
 
 
 class Reader:
-    def __init__(self, threads: int = 4, directory: Path = MODELS):
+    def __init__(self, threads: int = 8, directory: Path = MODELS):
         ensure_models(directory)
         self.tokens = json.loads((directory / "tokens.json").read_text(encoding="utf-8"))
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
-        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        options.add_session_config_entry("session.intra_op.spin_duration_us", "1000")
         self.session = ort.InferenceSession(
             str(directory / "lipread_ctc.int8.onnx"),
             sess_options=options,
@@ -47,3 +65,6 @@ class Reader:
 
     def read(self, crops: np.ndarray) -> str:
         return greedy(self.predict(crops), self.tokens)
+
+    def words(self, crops: np.ndarray) -> list[Word]:
+        return decode(self.predict(crops), self.tokens)

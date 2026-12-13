@@ -1,0 +1,27 @@
+# Local recordings, derived data, transcripts and model weights
+*.mp4
+*.m4v
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.onnx
+*.npy
+*.npz
+*.part
+*.log
+*.jsonl
+.local/
+models/
+recordings/
+.env*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/

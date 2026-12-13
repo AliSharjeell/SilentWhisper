@@ -161,6 +161,52 @@ See [MEASUREMENTS.md](MEASUREMENTS.md) for full timing and system benchmarks, an
 
 ---
 
+## Next Steps & Roadmap
+
+Silent Whisper is **not** yet hitting a hard model-size wall — most remaining errors come from keeping the visual encoder frozen on CPU and using a small 82M language model for isolated phrases. On our **533 unseen validation clips (6,017 words)**, the error breaks down cleanly into two distinct regimes:
+
+| Reference Point | Dev WER | What It Means |
+| --- | ---: | --- |
+| Greedy CTC (visual encoder alone) | 20.43% | Baseline |
+| **Current Silent Whisper (Ranker + DistilGPT2 82M)** | **17.78%** | Shipped today |
+| **Oracle best path already in the 48-wide visual beam** | **11.37%** | **6.4 pp is already recoverable without touching the visual encoder** |
+
+Everything from **17.8% down toward ~11.4%** is language and decoding headroom. Breaking **below ~11.4%** — and making silent/whispered speech rock-solid — requires unfreezing the visual encoder and upgrading the architecture.
+
+```mermaid
+flowchart LR
+    T1["Tier 1: Local CPU Upgrades (No GPU)"] --> T2["Tier 2: GPU Visual Fine-Tuning"]
+    T2 --> T3["Tier 3: Next-Gen <=1B Architecture"]
+    T3 --> T4["Tier 4: Real-World & App Polish"]
+```
+
+### Tier 1 — Immediate Local Upgrades (CPU-Only, No GPU Required)
+
+1. **Swap DistilGPT2 (82M) for a modern 360M–600M quantized LLM:** Replace the 2019-era 82M scorer with a modern INT4/INT8 model such as `Qwen2.5-0.5B`, `Qwen3-0.6B`, or `SmolLM2-360M`. Total system size stays well under 1B parameters while sharply improving grammar, idioms, and everyday vocabulary on CPU.
+2. **Rolling multi-sentence context:** Pass the previous 1–2 finalized sentences as a prompt prefix into Stage 2 instead of scoring every phrase in isolation. Context is the single cleanest way to disambiguate homophenes (words that look identical on the lips, like *may/pay/bay* or *time/dime*).
+3. **Word-level lattice & confusion-network rescoring:** Rescore aligned word-level alternatives instead of only 8 whole-sentence strings so good words from competing hypotheses can be combined on longer phrases.
+4. **In-beam language fusion (prefix-level KenLM / WFST):** Inject n-gram probabilities *during* the frame-by-frame CTC prefix beam search rather than only after the beam finishes, preventing valid English paths from being pruned early.
+
+### Tier 2 — Fine-Tuning the Visual Encoder (Requires Cloud GPU)
+
+5. **Unfreeze & fine-tune on broader multi-angle speech:** Fine-tune the ~200M visual encoder (LoRA or full fine-tune on 1× A100/4090) across muted multi-speaker corpora (LRS3, VoxCeleb2, AVSpeech, MuAViC) with heavy visual augmentation — perspective yaw/pitch warps, outdoor glare, shadows, motion blur, and webcam frame-rate jitter.
+6. **Personal silent-speech & whisper LoRA adaptation:** The frozen Auto-AVSR encoder was trained exclusively on *voiced* TED speakers, not silent mouthing or whispering. Recording **15–30 minutes** of your own silently mouthed and whispered phrases on your actual webcam to train a small personal LoRA adapter (~5–15 MB) is the biggest single lever for personal real-world and whisper accuracy.
+7. **Knowledge distillation from a larger teacher:** Train or use a heavier offline teacher (such as AV-HuBERT Large or Auto-AVSR Large) and distill its framewise posteriors into a fast INT8 CPU student so you gain accuracy without sacrificing laptop speed.
+
+### Tier 3 — Architectural Upgrades (Still Under 1B Total Parameters)
+
+8. **Hybrid CTC + Attention decoding:** The current ONNX export is CTC-only for speed. Restoring Auto-AVSR's Transformer attention decoder alongside CTC lets the decoder attend across the full phrase and consistently cuts LRS3 WER well below CTC-only decoding.
+9. **End-to-end VSR-LLM (~700M–900M total params):** Connect the ~200M visual encoder's continuous frame embeddings directly into a 0.5B–0.6B LLM through a lightweight temporal projector (following Llama-AVSR / VSP-LLM). Because the LLM sees continuous lip representations instead of hard discrete text guesses, it handles ambiguous phonemes far better than post-hoc text reranking.
+10. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding (6.4 s windows with overlap stitching) with a cacheable causal/chunked Conformer so draft compute stays constant over long continuous paragraphs with zero boundary glitches.
+
+### Tier 4 — Real-World Robustness & Desktop UX
+
+11. **Outdoor & low-light mouth normalization:** Add adaptive local contrast normalization (CLAHE / illumination stabilization) and head-pose confidence gating before cropping to handle harsh outdoor sunlight, backlighting, and off-axis angles.
+12. **Smart punctuation & formatting:** Automatically punctuate and capitalize finalized sentences, with optional silent editing gestures or commands (undo last phrase, new line).
+13. **NPU / iGPU acceleration & native installers:** Enable optional OpenVINO / DirectML / CoreML execution providers so integrated GPUs and laptop NPUs cut draft latency even further, and ship signed installers for Windows (and eventually macOS/Linux).
+
+---
+
 ## Privacy
 
 - **Video only:** Silent Whisper never opens or reads your microphone.

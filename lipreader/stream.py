@@ -5,8 +5,26 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .model import FPS, Reader, Word
+from .beam import candidates
+from .language import English
+from .model import FPS, Reader, Word, decode
+from .profile import Profile
 from .vision import Mouth
+
+
+@dataclass(frozen=True)
+class Prediction:
+    words: list[Word]
+    ranked: str
+
+    @property
+    def raw(self):
+        return " ".join(w.text for w in self.words)
+
+    def text(self, profile: Profile):
+        # Prefer an observed, context-matched personal correction to the LM.
+        corrected = profile.apply(self.raw)
+        return corrected if corrected != self.raw else profile.apply(self.ranked)
 
 
 @dataclass(frozen=True)
@@ -16,9 +34,16 @@ class Window:
     start: int = 0
     stop: int | None = None
 
-    def recognize(self, reader: Reader) -> list[Word]:
+    def recognize(self, reader: Reader, english: English | None = None) -> Prediction:
+        log_probs = reader.predict(self.crops)
         stop = self.stop if self.stop is not None else len(self.crops)
-        return [w for w in reader.words(self.crops) if self.start <= w.frame < stop]
+        words = [w for w in decode(log_probs, reader.tokens) if self.start <= w.frame < stop]
+        ranked = " ".join(w.text for w in words)
+        # Keep drafts fast. At an overlap boundary use word timestamps, so
+        # sentence-level reranking cannot bring back an already committed word.
+        if self.final and english and words and not self.start and self.stop is None:
+            ranked = english.choose(candidates(log_probs, reader.tokens)) or ranked
+        return Prediction(words, ranked)
 
 
 class Segmenter:

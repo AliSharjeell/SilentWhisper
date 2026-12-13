@@ -8,6 +8,7 @@ from time import perf_counter
 import cv2
 
 from .clips import clip, fit, whole
+from .language import English
 from .model import Reader
 from .profile import Profile
 
@@ -28,13 +29,14 @@ def main():
         fit(args.videos, Reader(args.threads), Profile() if args.reset else Profile.load())
     elif args.mode == "read":
         reader = Reader(args.threads)
+        english = None if args.raw else English()
         profile = Profile() if args.raw else Profile.load()
         start = perf_counter()
         window = whole(clip(args.video))
         prepared = perf_counter()
-        raw = reader.read(window.crops)
+        prediction = window.recognize(reader, english)
         end = perf_counter()
-        print(profile.apply(raw))
+        print(prediction.text(profile))
         print(
             f"{len(window.crops)} frames, tracking {prepared - start:.2f}s, "
             f"prediction {end - prepared:.2f}s",

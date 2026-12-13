@@ -6,25 +6,22 @@ from dataclasses import dataclass
 from threading import Condition, Thread
 from time import perf_counter
 
-from .model import Reader, Word
-from .stream import Window
+from .language import English
+from .model import Reader
+from .stream import Prediction, Window
 
 
 @dataclass(frozen=True)
 class Caption:
-    words: list[Word]
+    prediction: Prediction
     final: bool
     elapsed: float
     at: float
 
-    @property
-    def text(self):
-        return " ".join(w.text for w in self.words)
-
-
 class Decoder:
-    def __init__(self, reader: Reader, emit: Callable[[Caption], None]):
+    def __init__(self, reader: Reader, emit: Callable[[Caption], None], english: English | None):
         self.reader = reader
+        self.english = english
         self.emit = emit
         self.queue = deque()
         self.ready = Condition()
@@ -52,8 +49,8 @@ class Decoder:
                     if not self.queue:
                         return
                     window, at, submitted = self.queue.popleft()
-                words = window.recognize(self.reader)
-                self.emit(Caption(words, window.final, perf_counter() - submitted, at))
+                prediction = window.recognize(self.reader, self.english)
+                self.emit(Caption(prediction, window.final, perf_counter() - submitted, at))
         except Exception as exc:
             self.failure = exc
 

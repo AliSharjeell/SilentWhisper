@@ -19,7 +19,6 @@
   --active: #ffffff13;
   --accent: #8cecd9;
   --sidebar: #101114dc;
-  --side-tint: #1516198c;
   --lg-on: #22bba0;
   --hint: #ffcf9f;
 }
@@ -35,7 +34,6 @@
   --active: #ffffffad;
   --accent: #047968;
   --sidebar: #ecf1f4d6;
-  --side-tint: #ffffff57;
   --lg-on: #0f9a83;
   --hint: #905219;
 }
@@ -61,13 +59,10 @@ h1 { font-size: 32px; line-height: 1.2; font-weight: 620; }
 h2 { font-size: 17px; font-weight: 585; }
 strong { font-weight: 565; }
 .shell { display: grid; grid-template-columns: clamp(220px, 22vw, 264px) 1fr; height: 100%; }
-aside { position: relative; min-height: 0; padding: 10px 0 10px 10px;
+aside { position: relative; min-height: 0; border-right: 1px solid var(--line);
   background: radial-gradient(ellipse 130% 62% at 0% 0%, #6bdac523, transparent 78%),
     radial-gradient(ellipse 130% 60% at 50% 100%, #6e87eb22, transparent), var(--sidebar); }
-aside::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 13px; background: var(--bg); }
-.sidebar.lg-glass { height: 100%; border-radius: 23px; padding: 20px 13px 16px;
-  display: flex; flex-direction: column; z-index: 1; --lg-glass: var(--side-tint);
-  --lg-blur: 17px; border: 1px solid var(--line); }
+.sidebar { height: 100%; padding: 28px 18px 18px; display: flex; flex-direction: column; }
 .spacer { flex: 1; }
 .brand, .model, nav button, .quick > div, .keys, .heading, .language, .hint, .notice, .row, .quit {
   display: flex; align-items: center;
@@ -101,6 +96,7 @@ kbd { border-radius: 5px; padding: 1px 7px; line-height: 18px; font-weight: 550;
 .chip .dot { position: absolute; right: -1px; bottom: 0; outline: 2px solid var(--surface); }
 .dot.idle { background: var(--muted); box-shadow: none; }
 .sidebar .lg-segmented { --lg-tab-width: clamp(58px, calc((22vw - 38px) / 3), 74px); align-self: center; }
+.lg-segmented .lg-tab-text:has(> svg) { display: flex; align-items: center; justify-content: center; text-box: normal; }
 main { background: var(--bg); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .titlebar { display: flex; justify-content: flex-end; height: 38px; flex: none; }
 .titlebar button { height: 100%; width: 45px; color: var(--muted); }

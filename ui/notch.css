@@ -1,0 +1,21 @@
+.island { width: fit-content; max-width: 506px; min-width: 245px; margin: 0 auto; position: relative;
+  background: #020203; border-radius: 0 0 23px 23px; padding: 13px 20px 14px;
+  color: #99f5de; animation: appear .24s cubic-bezier(.2,.85,.3,1.2); transform-origin: top;
+  box-shadow: 0 8px 14px #0003; }
+.island::before, .island::after { content: ""; position: absolute; top: 0; width: 15px; height: 15px; }
+.island::before { left: -15px; background: radial-gradient(circle at bottom left, transparent 14px, #020203 15px); }
+.island::after { right: -15px; background: radial-gradient(circle at bottom right, transparent 14px, #020203 15px); }
+.island-line { display: flex; align-items: center; gap: 14px; }
+.island-line > svg { flex-shrink: 0; }
+.island-text { color: #fafafa; font-size: 15px; font-weight: 545; white-space: nowrap; overflow: hidden;
+  display: flex; justify-content: flex-end; flex: 1; }
+.island-line time { font-size: 12px; font-variant-numeric: tabular-nums; color: #aaaab0; }
+.island-warning { color: #ffd295; font-size: 13px; text-align: center; margin-top: 5px; }
+.bars { display: flex; gap: 2px; height: 18px; align-items: center; }
+.bars i { height: 8px; width: 2px; border-radius: 2px; background: currentColor; animation: level .8s alternate infinite; }
+.bars i:nth-child(2), .bars i:nth-child(4) { height: 13px; animation-delay: -.6s; }
+.bars i:nth-child(3) { height: 18px; animation-delay: -.3s; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes appear { from { opacity: .25; transform: scale(.68,.25); } }
+@keyframes level { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+@keyframes spin { to { transform: rotate(360deg); } }

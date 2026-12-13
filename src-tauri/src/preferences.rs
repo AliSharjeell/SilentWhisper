@@ -19,21 +19,33 @@ fn path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn load(app: &AppHandle) -> Settings {
-    let mut settings: Settings = path(app).ok()
+    let mut settings: Settings = path(app)
+        .ok()
         .and_then(|p| fs::read(p).ok())
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or(Settings {
-            shortcut: "Ctrl+Space".into(), whisper: false, camera: 0, theme: "dark".into(), mirror: true,
+            shortcut: "Ctrl+Space".into(),
+            whisper: false,
+            camera: 0,
+            theme: "dark".into(),
+            mirror: true,
         });
-    settings.shortcut = [settings.shortcut.as_str(), "Ctrl+Space", "Ctrl+Shift+Space", "Alt+Shift+Space"]
-        .into_iter().find(|s| !s.is_empty() && app.global_shortcut().register(*s).is_ok())
-        .unwrap_or_default().to_string();
+    settings.shortcut = [
+        settings.shortcut.as_str(),
+        "Ctrl+Space",
+        "Ctrl+Shift+Space",
+        "Alt+Shift+Space",
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty() && app.global_shortcut().register(*s).is_ok())
+    .unwrap_or_default()
+    .to_string();
     settings
 }
 
 #[tauri::command]
 pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
-    if settings.camera > 9 || !matches!(settings.theme.as_str(), "light"|"dark"|"system") {
+    if settings.camera > 9 || !matches!(settings.theme.as_str(), "light" | "dark" | "system") {
         return Err("Invalid preferences.".into());
     }
     let prefs = app.state::<Mutex<Settings>>();
@@ -41,11 +53,16 @@ pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
     let changed = settings.shortcut != previous.shortcut;
     let file = path(&app)?;
     if changed {
-        let key: Shortcut = settings.shortcut.parse().map_err(|_| "Choose another shortcut.")?;
+        let key: Shortcut = settings
+            .shortcut
+            .parse()
+            .map_err(|_| "Choose another shortcut.")?;
         if key.mods.is_empty() {
             return Err("Include Ctrl, Shift or Alt.".into());
         }
-        app.global_shortcut().register(key).map_err(|_| "That shortcut is already in use.")?;
+        app.global_shortcut()
+            .register(key)
+            .map_err(|_| "That shortcut is already in use.")?;
     }
     if let Err(error) = fs::write(file, serde_json::to_vec(&settings).unwrap()) {
         if changed {

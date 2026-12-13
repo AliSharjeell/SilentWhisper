@@ -1,7 +1,185 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
+
+mod engine;
+mod preferences;
+
+use engine::{broadcast, Shared};
+use preferences::Settings;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use tauri::{
+    menu::MenuBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, PhysicalPosition, RunEvent, WindowEvent,
+};
+use tauri_plugin_global_shortcut::ShortcutState;
+use windows_sys::Win32::{
+    Foundation::RECT,
+    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, ShowWindow, SW_SHOWNOACTIVATE},
+};
+
+fn reveal(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn notch(app: &AppHandle, target: isize) -> tauri::Result<()> {
+    let window = app.get_webview_window("notch").unwrap();
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(target as _, &mut rect);
+    }
+    let monitor = window
+        .monitor_from_point(
+            (rect.left + rect.right) as f64 / 2.0,
+            (rect.top + rect.bottom) as f64 / 2.0,
+        )?
+        .or(window.primary_monitor()?);
+    if let Some(display) = monitor {
+        let size = (550.0 * display.scale_factor()).round() as i32;
+        let x = display.position().x + (display.size().width as i32 - size) / 2;
+        window.set_position(PhysicalPosition::new(x, display.position().y))?;
+    }
+    window.set_ignore_cursor_events(true)?;
+    // Keep keyboard focus in the original editor even on the first show.
+    unsafe {
+        ShowWindow(window.hwnd()?.0 as _, SW_SHOWNOACTIVATE);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn snapshot(app: AppHandle) -> Value {
+    let prefs = app.state::<Mutex<Settings>>().lock().unwrap().clone();
+    let engine = app.state::<Shared>().lock().unwrap().info();
+    json!({"settings":prefs, "engine":engine})
+}
+
+#[tauri::command]
+fn stop(app: AppHandle) -> Result<(), String> {
+    app.state::<Shared>().lock().unwrap().stop()?;
+    broadcast(&app, json!({"type":"stopping"}));
+    Ok(())
+}
+
+fn begin(app: &AppHandle, mode: &str, hwnd: isize) -> Result<(), String> {
+    let prefs = app.state::<Mutex<Settings>>().lock().unwrap().clone();
+    {
+        let shared = app.state::<Shared>();
+        let mut engine = shared.lock().unwrap();
+        engine.start(mode, hwnd, &prefs)?;
+        broadcast(
+            app,
+            json!({"type":"started","mode":mode,"shortcut":prefs.shortcut}),
+        );
+    }
+    if mode == "live" {
+        let _ = notch(app, hwnd);
+    } else if let Some(window) = app.get_webview_window("notch") {
+        let _ = window.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn test(app: AppHandle, replay: bool) -> Result<(), String> {
+    begin(&app, if replay { "replay" } else { "test" }, 0)
+}
+
+fn toggle(app: &AppHandle) -> Result<(), String> {
+    let hwnd = unsafe { GetForegroundWindow() } as isize;
+    if !app.state::<Shared>().lock().unwrap().mode.is_empty() {
+        return stop(app.clone());
+    }
+    let main = app.get_webview_window("main").unwrap();
+    if main.hwnd().map_err(|e| e.to_string())?.0 as isize == hwnd {
+        test(app.clone(), false)
+    } else {
+        begin(app, "live", hwnd)
+    }
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
 
 fn main() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| reveal(app)))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        if let Err(message) = toggle(app) {
+                            broadcast(app, json!({"type":"error","message":message}));
+                        }
+                    }
+                })
+                .build(),
+        )
+        .manage(Shared::default())
+        .setup(|app| {
+            app.manage(preferences::load(app.handle()));
+            let menu = MenuBuilder::new(app)
+                .text("show", "Open Webcam to Text")
+                .separator()
+                .text("quit", "Quit")
+                .build()?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Webcam to Text")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => reveal(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        reveal(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            engine::launch(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            preferences::save,
+            test,
+            stop,
+            quit
+        ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                if matches!(event, WindowEvent::CloseRequested { .. }) {
+                    let app = window.app_handle();
+                    let mode = app.state::<Shared>().lock().unwrap().mode.clone();
+                    if matches!(mode.as_str(), "test" | "replay") {
+                        let _ = stop(app.clone());
+                    }
+                }
+            }
+        })
+        .build(tauri::generate_context!())
         .expect("Unable to open Webcam to Text");
+    app.run(|app, event| {
+        if matches!(event, RunEvent::Exit) {
+            app.state::<Shared>().lock().unwrap().shutdown();
+        }
+    });
 }

@@ -39,11 +39,20 @@ impl Engine {
     }
 
     fn write(&mut self, msg: Value) -> Result<(), String> {
-        let pipe = self.child.as_mut().and_then(|c| c.stdin.as_mut()).ok_or("Model offline")?;
+        let pipe = self
+            .child
+            .as_mut()
+            .and_then(|c| c.stdin.as_mut())
+            .ok_or("Model offline")?;
         writeln!(pipe, "{msg}").map_err(|e| e.to_string())
     }
 
-    pub fn start(&mut self, mode: &str, hwnd: isize, settings: &crate::Settings) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        mode: &str,
+        hwnd: isize,
+        settings: &crate::Settings,
+    ) -> Result<(), String> {
         if !self.ready || !self.mode.is_empty() {
             return Err("Wait for the model to be ready.".into());
         }

@@ -61,3 +61,12 @@ def test_no_language_completion_for_silent_video():
 
 def test_holdout_split_is_always_test():
     assert Clip("benchmark/1", "benchmark", np.zeros(1), "example").split == "test"
+
+
+def test_shipped_ranking_weights_load_and_prefer_valid_english():
+    ranker = Ranker()
+    assert ranker.shortlist.shape == (len(FEATURES),)
+    assert ranker.final.shape == (len(FEATURES) + 1,)
+    assert np.isfinite(ranker.shortlist).all() and np.isfinite(ranker.final).all()
+    assert ranker.final[-1] > 0
+    assert ranker.choose([("i love zzzzqwzq", 0.0), ("i love you", -0.5)], 30) == "i love you"

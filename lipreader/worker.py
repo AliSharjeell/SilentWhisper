@@ -51,7 +51,7 @@ class Decoder:
                     window, at, submitted = self.queue.popleft()
                 prediction = window.recognize(self.reader, self.english)
                 self.emit(Caption(prediction, window.final, perf_counter() - submitted, at))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - re-raised on the capture thread
             self.failure = exc
 
     def close(self):

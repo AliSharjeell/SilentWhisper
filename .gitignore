@@ -13,6 +13,7 @@
 *.onnx
 *.npy
 *.npz
+*.parquet
 *.part
 *.log
 *.jsonl

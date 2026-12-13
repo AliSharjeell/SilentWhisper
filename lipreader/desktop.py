@@ -52,6 +52,7 @@ class App:
         self.previews = deque(maxlen=1)
         self.stop = Event()
         self.running = False
+        self.closing = False
         self.last = None
         root.title("Webcam to Text")
         root.configure(bg=PAPER)
@@ -157,7 +158,7 @@ class App:
                     self.reader, self.english, self.events.put, self.stop, self.camera, self.video,
                     preview=lambda *args: self.previews.append(render(*args)),
                 )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - show worker failures on the GUI thread
             self.events.put(error)
         finally:
             self.events.put("closed")
@@ -167,7 +168,7 @@ class App:
             event = self.events.get()
             if isinstance(event, Caption):
                 self.caption(event)
-            elif isinstance(event, Exception):
+            elif isinstance(event, Exception) and not self.closing:
                 messagebox.showerror("Webcam to Text", str(event), parent=self.root)
             elif event == "opening":
                 self.screen.itemconfigure(self.notice, text="Opening video…" if self.video else "Opening camera…")
@@ -254,6 +255,9 @@ class App:
             self.footer.configure(text="No new pattern learned. A correction needs nearby matching words.")
 
     def close(self):
+        if not self.closing:
+            self.closing = True
+            self.root.after(4000, self.root.destroy)
         self.stop.set()
         self.root.withdraw()
         # Give native capture and inference time to release their resources.

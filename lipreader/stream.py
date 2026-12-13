@@ -88,7 +88,10 @@ class Segmenter:
         self.shapes.append(mouth.shape)
         change = np.ptp(self.shapes, axis=0) * [1, 0.6, 0.85, 0.8, 0.8]
         motion = len(self.shapes) >= 3 and change.max() >= self.threshold
-        self.moving = self.moving + 1 if motion else (self.moving if self.active else 0)
+        if motion:
+            self.moving += 1
+        elif not self.active:
+            self.moving = 0
         if self.active:
             self.images.append(mouth.image)
         else:

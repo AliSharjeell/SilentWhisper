@@ -15,9 +15,22 @@ The first 100 rows of the first [LRS3 test shard](https://huggingface.co/dataset
 | Decoder | Word edits | Word error rate |
 | --- | ---: | ---: |
 | Visual CTC, greedy | 234 | 28.4% |
-| Visual CTC, prefix search and English rescoring | 221 | 26.8% |
+| Visual CTC, prefix search and English rescoring (prior final) | 221 | 26.8% |
+| Visual CTC + lexical shortlist ranker (new live draft) | 224 | 27.2% |
+| Visual CTC + lexical shortlist and learned neural fusion (new final) | 214 | 26.0% |
 
 Median visual decoding took 137 ms per clip and English rescoring added 84 ms. This sample contains already aligned mouth crops from speaking presenters. It does not measure silent mouthing, camera quality, tracking error, outdoor lighting or long-session reliability.
+
+### Held-out 561-clip LRS3 benchmark
+
+The remaining 561 rows of the same LRS3 test shard (`--skip 100`, 4,330 normalized reference words) were cached outside the training tree and held out during all vocabulary, shortlist and neural fusion training. Paired evaluation fed identical cached visual CTC posteriors to the prior and updated decoders with personalization disabled.
+
+| Decoding pass | Word edits / 4,330 | Word error rate | Exact clips | Median rerank CPU | 95% clip bootstrap delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Prior draft (greedy) | 1,384 | 31.96% | 135 | — | — |
+| New draft (lexical shortlist) | 1,327 | 30.65% | 156 | 1.59 ms | -1.93 to -0.69 pp (93 better, 45 worse) |
+| Prior final (beam + DistilGPT2) | 1,307 | 30.18% | 169 | 62.45 ms | — |
+| New final (shortlist + learned fusion) | 1,275 | 29.45% | 179 | 65.12 ms | -1.32 to -0.19 pp (58 better, 35 worse) |
 
 To rerun on the same shard from PowerShell, review the [dataset information](https://huggingface.co/datasets/mattymchen/lrs3-test) and use the following commands. The download is about 347 MB.
 
@@ -25,6 +38,8 @@ To rerun on the same shard from PowerShell, review the [dataset information](htt
 New-Item -ItemType Directory -Force .local | Out-Null
 curl.exe -fLsS "https://huggingface.co/datasets/mattymchen/lrs3-test/resolve/9c28ed4b7c87b720f030b5996ef6e7789d7f4a8a/data/train-00000-of-00002-6d235766a16b101a.parquet" -o .local/lrs3.parquet
 uv run --with "pyarrow==19.0.1" python bench_lrs3.py .local/lrs3.parquet --count 100
+uv run --with "pyarrow==19.0.1" python -m training.benchmark .local/lrs3.parquet --skip 100
+uv run python -m training.assess --split test
 ```
 
 ## Real-time playback

@@ -57,3 +57,36 @@ uv run python -m training.evaluate --adapter .local/candidate.json --split test
 ```
 
 Use validation scores for model selection and reserve fresh recordings for future tests. The app loads `lipreader/whisper.json`. Exporting a candidate into `.local` leaves that file unchanged.
+
+# Spoken-English vocabulary and candidate ranker
+
+Normal dictation pairs the frozen visual encoder with a compact spoken-English lexicon (`lipreader/spoken-en.npz`) and a two-stage learned candidate ranker (`lipreader/ranking.json`).
+
+1. **Lexicon and n-grams (`training.lexicon`).** Combines the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) (`CMUDICT-LICENSE.txt`, 124,101 pronunciations) with five spoken-dialogue splits from [Claire Dialogue English 0.1](https://huggingface.co/datasets/OpenLLM-France/Claire-Dialogue-English-0.1) (AMI, ICSI, DailyDialog, OANC Switchboard, BNC). Across 16,325,589 tokens, it ships 131,086 distinct spellings, 711,234 bigrams and 466,545 trigrams without crossing speaker turns.
+2. **Shortlist ranker (`training.fit_rank`).** Trained on six [LRS3 presenter shards](https://huggingface.co/datasets/TheNHz/ellipsis-lrs3-B-roicore) split strictly by talk: **5,443 training clips** (659 talks, 457,809 frames, 62,811 reference words) and **533 unseen validation clips** (68 talks, 43,874 frames, 6,017 reference words). It minimizes expected word edit distance over visual N-best lists using 16 visual, pronunciation, n-gram and speaking-rate features. Live drafts run this stage directly (width 12) for fast feedback without running DistilGPT2.
+3. **Neural fusion (`training.fusion` and `training.fit_fusion`).** Collects DistilGPT2 scores on up to 8 shortlisted candidates across a deterministic 1/4 training subset (1,278 clips) and all 533 validation clips, then selects L2 regularization against validation word edits (`learned-0.2`, neural weight `0.331`).
+
+## Validation and held-out results
+
+| Split | Reference words | Old draft WER | New draft WER | Old final WER | New final WER |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Unseen validation talks (533 clips) | 6,017 | 20.43% (1,229) | 18.81% (1,132) | 18.40% (1,107) | 17.78% (1,070) |
+| Held-out LRS3 benchmark (561 clips) | 4,330 | 31.96% (1,384) | 30.65% (1,327) | 30.18% (1,307) | 29.45% (1,275) |
+
+On the untouched 561-clip benchmark, live drafts improved by 93 clips better vs 45 worse (95% bootstrap CI -1.93 to -0.69 pp, median 1.59 ms overhead) and final pause decodes improved by 58 clips better vs 35 worse (95% bootstrap CI -1.32 to -0.19 pp, median 65.12 ms vs 62.45 ms). No user recording or local profile enters this pipeline.
+
+## Reproduce vocabulary and ranker training
+
+```powershell
+uv run python -m training.english_data
+uv run python -m training.lexicon
+uv run python -m training.cache .local/train0.tar .local/train1.tar .local/train2.tar .local/train3.tar .local/train4.tar .local/train5.tar
+uv run python -m training.choices
+uv run python -m training.fit_rank --output .local/full-rank.json
+uv run python -m training.fusion --split train
+uv run python -m training.fusion --split dev
+uv run python -m training.fit_fusion --output .local/full-fusion.json
+uv run python -m training.export_rank --shortlist .local/full-rank.json --final .local/full-fusion.json --output lipreader/ranking.json
+uv run python -m training.assess --split dev
+uv run python -m training.assess --split test
+```

@@ -1,0 +1,22 @@
+[project]
+name = "webcamtotext"
+version = "0.1.0"
+description = "Local English visual dictation for a laptop webcam"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "mediapipe==0.10.21",
+    "numpy>=1.26,<2",
+    "onnxruntime>=1.22,<2",
+    "opencv-contrib-python>=4.10,<4.12",
+    "pillow>=11,<13",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

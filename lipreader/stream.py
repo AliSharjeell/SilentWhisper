@@ -45,7 +45,9 @@ class Window:
         # Keep drafts fast. At an overlap boundary use word timestamps, so
         # sentence-level reranking cannot bring back an already committed word.
         if self.final and english and words and not self.start and self.stop is None:
-            ranked = english.choose(candidates(log_probs, reader.tokens), whisper=self.whisper) or ranked
+            ranked = (
+                english.choose(candidates(log_probs, reader.tokens), whisper=self.whisper) or ranked
+            )
         return Prediction(words, ranked)
 
 
@@ -55,7 +57,9 @@ class Segmenter:
     limit = 160
     context = 24
 
-    def __init__(self, threshold: float = 0.032, pause: int = 20, interval: int = 10, whisper=False):
+    def __init__(
+        self, threshold: float = 0.032, pause: int = 20, interval: int = 10, whisper=False
+    ):
         self.threshold = threshold
         self.pause = pause
         self.interval = interval

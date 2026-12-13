@@ -40,9 +40,14 @@ def prepare(ids, scores, blank, brightness, contrast, table):
     distance = np.minimum(np.arange(len(ids)), np.arange(len(ids))[::-1])
     features = np.column_stack(
         [
-            nonblank, np.maximum(blank, -10) / 10,
-            np.exp(top), np.clip(top[:, 0] - top[:, 1], 0, 6) / 6,
-            entropy / 4, table[first], (brightness - 110) / 80, (contrast - 36) / 36,
+            nonblank,
+            np.maximum(blank, -10) / 10,
+            np.exp(top),
+            np.clip(top[:, 0] - top[:, 1], 0, 6) / 6,
+            entropy / 4,
+            table[first],
+            (brightness - 110) / 80,
+            (contrast - 36) / 36,
             np.minimum(distance / 12, 1),
             *[around[i : i + len(ids)] for i in (0, 1, 2, 4, 5, 6)],
             nonblank.mean() * np.ones(len(ids)),

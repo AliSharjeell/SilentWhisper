@@ -36,7 +36,9 @@ def main():
     stream.add_argument("--video", type=Path, help="Replay a video instead of the webcam")
     stream.add_argument("--raw", action="store_true", help="Greedy decoder only")
     for command in (app, read, stream):
-        command.add_argument("--whisper", action="store_true", help="Use the trained whisper adapter")
+        command.add_argument(
+            "--whisper", action="store_true", help="Use the trained whisper adapter"
+        )
     args = parser.parse_args()
     cv2.setNumThreads(1)
     if args.mode == "fit":
@@ -88,8 +90,12 @@ def main():
     else:
         from .desktop import show
 
-        show(args.threads, getattr(args, "camera", 0), getattr(args, "video", None),
-             getattr(args, "whisper", False))
+        show(
+            args.threads,
+            getattr(args, "camera", 0),
+            getattr(args, "video", None),
+            getattr(args, "whisper", False),
+        )
 
 
 if __name__ == "__main__":

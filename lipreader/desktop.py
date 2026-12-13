@@ -91,8 +91,14 @@ class App:
         self.power.pack(side="right")
         self.whisper_control = tk.BooleanVar(self.root, value=self.whisper.is_set())
         tk.Checkbutton(
-            header, text="Whisper", variable=self.whisper_control, bg=PAPER,
-            activebackground=PAPER, fg=TEAL, font=(FONT, 10, "bold"), cursor="hand2",
+            header,
+            text="Whisper",
+            variable=self.whisper_control,
+            bg=PAPER,
+            activebackground=PAPER,
+            fg=TEAL,
+            font=(FONT, 10, "bold"),
+            cursor="hand2",
             command=self.change_mode,
         ).pack(side="right", padx=(0, 12))
         self.pinned = tk.BooleanVar(self.root)
@@ -172,7 +178,9 @@ class App:
     def change_mode(self):
         if self.whisper_control.get():
             self.whisper.set()
-            self.footer.configure(text="Whisper mode detects smaller movements. Pause with your lips still.")
+            self.footer.configure(
+                text="Whisper mode detects smaller movements. Pause with your lips still."
+            )
         else:
             self.whisper.clear()
             self.footer.configure(text=self.instructions)

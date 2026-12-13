@@ -14,6 +14,7 @@ from .fetch import DATA
 
 SEED = Path(__file__).with_name("seed-shortlist.json")
 
+
 def collect(folder: Path, weights: Path, out: Path, split: str):
     params = json.loads(weights.read_text())
     theta = np.array([params[name] for name in FEATURES])

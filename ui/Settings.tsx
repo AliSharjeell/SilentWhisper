@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { Button, Glass, SegmentedControl, Switch } from "glisse"
+import { Button, SegmentedControl, Switch } from "glisse"
 import { Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Power, Sun, Waves } from "lucide-react"
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import type { Preferences, Session } from "./engine"
@@ -53,7 +53,7 @@ export function Settings({session:s}: {session:Session}) {
   const busy = !!s.engine.mode
   return <div className="settings">
     <h2>Dictation</h2>
-    <Glass className="group">
+    <div className="group">
       <Row icon={<Keyboard/>} label="Global shortcut" hint="Press once to start and again to finish.">
         <Recorder session={s}/>
       </Row>
@@ -62,9 +62,9 @@ export function Settings({session:s}: {session:Session}) {
         <Switch aria-label="Whisper mode" checked={s.settings.whisper} disabled={busy}
           onCheckedChange={whisper => s.save({whisper})}/>
       </Row>
-    </Glass>
+    </div>
     <h2>Camera</h2>
-    <Glass className="group">
+    <div className="group">
       <Row icon={<Camera/>} label="Video source" hint="Choose the camera index to use next time.">
         <div className="select"><select aria-label="Video source" disabled={busy} value={s.settings.camera}
           onChange={e => s.save({camera:Number(e.target.value)})}>
@@ -75,11 +75,11 @@ export function Settings({session:s}: {session:Session}) {
         <Switch aria-label="Mirror preview" checked={s.settings.mirror}
           onCheckedChange={mirror => s.save({mirror})}/>
       </Row>
-    </Glass>
+    </div>
     <h2>Appearance</h2>
-    <Glass className="group">
+    <div className="group">
       <Row icon={<Sun/>} label="Theme" hint="Light, dark or match Windows."><Theme session={s}/></Row>
-    </Glass>
+    </div>
     <div className="quit"><span>Closing the window keeps the shortcut active in the tray.</span>
       <Button icon={<Power size={15}/>} onClick={() => invoke("quit")} disabled={busy}>Quit app</Button>
     </div>

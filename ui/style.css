@@ -100,7 +100,7 @@ kbd { border-radius: 5px; padding: 1px 7px; line-height: 18px; font-weight: 550;
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #55e7b4; box-shadow: 0 0 10px #55e7b460; }
 .chip .dot { position: absolute; right: -1px; bottom: 0; outline: 2px solid var(--surface); }
 .dot.idle { background: var(--muted); box-shadow: none; }
-.sidebar .lg-segmented { width: 100%; }
+.sidebar .lg-segmented { --lg-tab-width: clamp(58px, calc((22vw - 38px) / 3), 74px); align-self: center; }
 main { background: var(--bg); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .titlebar { display: flex; justify-content: flex-end; height: 38px; flex: none; }
 .titlebar button { height: 100%; width: 45px; color: var(--muted); }
@@ -117,16 +117,16 @@ main { background: var(--bg); display: flex; flex-direction: column; min-width: 
 .notice svg { flex-shrink: 0; }
 .notice .icon { margin-left: auto; width: 22px; height: 22px; }
 .icon { width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
-.settings { margin-top: 7px; overflow: auto; scrollbar-width: thin; padding: 0 6px 15px 0; }
+.settings { margin-top: 7px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding: 0 6px 15px 0; }
 .settings h2 { margin: 18px 0 10px; font-size: 15px; color: var(--muted); }
-.group.lg-glass { background: var(--surface); border-radius: 18px; border: 1px solid var(--line); padding: 0 20px; }
+.group { background: var(--surface); border-radius: 18px; border: 1px solid var(--line); padding: 0 20px; }
 .row { gap: 14px; min-height: 78px; padding-block: 12px; }
 .row + .row { border-top: 1px solid var(--line); }
 .row > svg { color: var(--muted); width: 19px; }
 .row > div:first-of-type { margin-right: auto; }
 .row strong { font-size: 15px; }
 .row p, .quit { font-size: 13px; color: var(--muted); margin-top: 2px; }
-.row .lg-segmented { width: 155px; }
+.row .lg-segmented { --lg-tab-width: 51px; }
 .select { position: relative; }
 .select svg { position: absolute; right: 10px; top: 11px; pointer-events: none; }
 select { appearance: none; border: 1px solid var(--line); padding: 7px 31px 7px 12px; border-radius: 10px; background: var(--surface); }

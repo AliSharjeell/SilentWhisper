@@ -79,6 +79,10 @@ class Target:
         )
         self.element = self.client.GetFocusedElement()
         self._check()
+        handle = self.element.CurrentNativeWindowHandle
+        name = ct.create_unicode_buffer(64)
+        self.user.GetClassNameW(handle, name, len(name))
+        self.edit = handle if name.value.lower() == "edit" else None
         if self.element.CurrentControlType not in (
             self.ui.UIA_EditControlTypeId,
             self.ui.UIA_DocumentControlTypeId,
@@ -98,6 +102,20 @@ class Target:
 
     def _caret(self):
         self._check()
+        if self.edit:
+            if self.user.GetWindowLongW(self.edit, -16) & (0x20 | 0x800):
+                raise UnsafeTarget("This field is protected or read-only.")
+            start, end = win.DWORD(), win.DWORD()
+            self._message(0xB0, ct.byref(start), ct.byref(end))  # EM_GETSEL
+            if start.value != end.value:
+                raise UnsafeTarget("Clear the selection before dictating.")
+            size = self._message(0x0E) + 1
+            if size > 1_000_000:
+                raise UnsafeTarget("This field is too large to track.")
+            buf = ct.create_unicode_buffer(size)
+            self._message(0x0D, size, buf)
+            pos = start.value
+            return Caret(buf[max(0, pos - 64) : pos], buf[pos : pos + 64].split("\0")[0]), pos
         pattern = self.element.GetCurrentPattern(self.ui.UIA_TextPatternId).QueryInterface(
             self.ui.IUIAutomationTextPattern
         )
@@ -114,6 +132,14 @@ class Target:
         right.MoveEndpointByUnit(1, 0, 64)
         return Caret(left.GetText(-1)[-64:], right.GetText(-1)[:64]), caret
 
+    def _message(self, msg, wparam=0, lparam=0):
+        result = ct.c_size_t()
+        if not self.user.SendMessageTimeoutW(
+            self.edit, msg, wparam, lparam, 2, 250, ct.byref(result)
+        ):
+            raise UnsafeTarget("The editor stopped responding.")
+        return result.value
+
     def update(self, text: str):
         text = " ".join(text.split())
         if text == self.written:
@@ -129,14 +155,20 @@ class Target:
         if snapshot != self.origin.after(self.written):
             raise UnsafeTarget("Typing stopped because the text or caret changed.")
         remove, insert = difference(self.written, text)
-        if remove:
+        if self.edit:
+            self._check()
+            if remove:
+                self._message(0xB1, caret - len(remove), caret)  # EM_SETSEL
+            self._message(0xC2, 1, ct.c_wchar_p(insert))  # EM_REPLACESEL
+        elif remove:
             caret.MoveEndpointByUnit(0, 0, -len(remove))
             if caret.GetText(-1) != remove:
                 raise UnsafeTarget("Could not verify the previous draft.")
             self._check()
             caret.Select()
-        self._check()
-        send(self.user, insert)
+        if not self.edit:
+            self._check()
+            send(self.user, insert)
         self.written = text
         # Don't assume an editor accepted synthetic input. A mismatch is terminal.
         for _ in range(12):

@@ -10,6 +10,8 @@
 *.jpg
 *.jpeg
 *.png
+!docs/logo.png
+!src-tauri/icons/*.png
 *.onnx
 *.npy
 *.npz

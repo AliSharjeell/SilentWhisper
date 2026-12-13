@@ -33,9 +33,12 @@ class Window:
     final: bool
     start: int = 0
     stop: int | None = None
+    whisper: bool = False
 
     def recognize(self, reader: Reader, english: English | None = None) -> Prediction:
         log_probs = reader.predict(self.crops)
+        if self.whisper:
+            log_probs = reader.adapt(log_probs, self.crops)
         stop = self.stop if self.stop is not None else len(self.crops)
         words = [w for w in decode(log_probs, reader.tokens) if self.start <= w.frame < stop]
         ranked = " ".join(w.text for w in words)
@@ -52,10 +55,11 @@ class Segmenter:
     limit = 160
     context = 24
 
-    def __init__(self, threshold: float = 0.032, pause: int = 20, interval: int = 10):
+    def __init__(self, threshold: float = 0.032, pause: int = 20, interval: int = 10, whisper=False):
         self.threshold = threshold
         self.pause = pause
         self.interval = interval
+        self.whisper = whisper
         self.reset()
 
     def reset(self):
@@ -71,7 +75,7 @@ class Segmenter:
     def finish(self) -> Window | None:
         window = None
         if self.active and self.moving >= 5 and len(self.images) > self.start + 5:
-            window = Window(np.stack(self.images), True, self.start)
+            window = Window(np.stack(self.images), True, self.start, whisper=self.whisper)
         self.reset()
         return window
 
@@ -87,7 +91,8 @@ class Segmenter:
         self.missing = 0
         self.shapes.append(mouth.shape)
         change = np.ptp(self.shapes, axis=0) * [1, 0.6, 0.85, 0.8, 0.8]
-        motion = len(self.shapes) >= 3 and change.max() >= self.threshold
+        threshold = 0.022 if self.whisper else self.threshold
+        motion = len(self.shapes) >= 3 and change.max() >= threshold
         if motion:
             self.moving += 1
         elif not self.active:
@@ -108,7 +113,7 @@ class Segmenter:
             # Each side sees nearly a second beyond the cut. Only commit words
             # whose first piece falls in the portion owned by this window.
             cut = length - self.context
-            result = Window(np.stack(self.images), True, self.start, cut)
+            result = Window(np.stack(self.images), True, self.start, cut, self.whisper)
             self.images = self.images[cut - self.context :]
             self.start = self.context
             self.last_draft = len(self.images)
@@ -120,5 +125,5 @@ class Segmenter:
             and self.quiet < self.pause - 4
         ):
             self.last_draft = length
-            return Window(np.stack(self.images), False, self.start)
+            return Window(np.stack(self.images), False, self.start, whisper=self.whisper)
         return None

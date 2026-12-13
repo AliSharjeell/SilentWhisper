@@ -1,11 +1,11 @@
 """Small video-conditioned CTC adapter. Inference uses only NumPy."""
 
+import json
 from pathlib import Path
 
 import numpy as np
 
-from .assets import MODELS
-
+WEIGHTS = Path(__file__).with_name("whisper.json")
 WIDTH = 48
 INPUTS = 22
 OUTPUTS = 5
@@ -61,12 +61,17 @@ def prepare(ids, scores, blank, brightness, contrast, table):
 
 
 class Adapter:
-    def __init__(self, tokens: list[str], path: Path = MODELS / "adapter.npz"):
+    def __init__(self, tokens: list[str], path: Path = WEIGHTS):
         self.table = token_features(tokens)
-        with np.load(path, allow_pickle=False) as data:
-            self.w1, self.b1 = data["w1"], data["b1"]
-            self.w2, self.b2 = data["w2"], data["b2"]
-            self.scale = float(data["scale"])
+        if path.suffix == ".json":
+            content = json.loads(path.read_text(encoding="utf-8"))
+            data = {k: np.asarray(v, dtype=np.float32) for k, v in content.items()}
+        else:
+            with np.load(path, allow_pickle=False) as arrays:
+                data = dict(arrays)
+        self.w1, self.b1 = data["w1"], data["b1"]
+        self.w2, self.b2 = data["w2"], data["b2"]
+        self.scale = float(data["scale"])
         if self.w1.shape != (INPUTS, len(self.b1)) or self.w2.shape != (len(self.b1), OUTPUTS):
             raise ValueError("Incompatible CTC adapter")
 

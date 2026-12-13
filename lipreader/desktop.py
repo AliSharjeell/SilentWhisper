@@ -58,7 +58,7 @@ def button(parent, text, action, primary=False):
 
 
 class App:
-    def __init__(self, root: tk.Tk, threads=8, camera=0, video: Path | None = None):
+    def __init__(self, root: tk.Tk, threads=8, camera=0, video: Path | None = None, whisper=False):
         self.root = root
         self.threads, self.camera, self.video = threads, camera, video
         self.reader = self.english = None
@@ -66,6 +66,9 @@ class App:
         self.events = SimpleQueue()
         self.previews = deque(maxlen=1)
         self.stop = Event()
+        self.whisper = Event()
+        if whisper:
+            self.whisper.set()
         self.running = False
         self.closing = False
         self.last = None
@@ -86,6 +89,12 @@ class App:
         label(header, "Webcam to Text", 20, bold=True).pack(side="left")
         self.power = button(header, "Stop camera", self.toggle, True)
         self.power.pack(side="right")
+        self.whisper_control = tk.BooleanVar(self.root, value=self.whisper.is_set())
+        tk.Checkbutton(
+            header, text="Whisper", variable=self.whisper_control, bg=PAPER,
+            activebackground=PAPER, fg=TEAL, font=(FONT, 10, "bold"), cursor="hand2",
+            command=self.change_mode,
+        ).pack(side="right", padx=(0, 12))
         self.pinned = tk.BooleanVar(self.root)
         tk.Checkbutton(
             header,
@@ -160,6 +169,14 @@ class App:
         self.footer = label(self.root, self.instructions, 10, MUTED)
         self.footer.pack(fill="x", padx=26, pady=(12, 16))
 
+    def change_mode(self):
+        if self.whisper_control.get():
+            self.whisper.set()
+            self.footer.configure(text="Whisper mode detects smaller movements. Pause with your lips still.")
+        else:
+            self.whisper.clear()
+            self.footer.configure(text=self.instructions)
+
     def center(self, event):
         for item in (self.picture, self.notice):
             self.screen.coords(item, event.width // 2, event.height // 2)
@@ -193,6 +210,7 @@ class App:
                     self.camera,
                     self.video,
                     preview=lambda *args: self.previews.append(render(*args)),
+                    whisper=self.whisper.is_set,
                 )
         except Exception as error:  # noqa: BLE001 - show worker failures on the GUI thread
             self.events.put(error)
@@ -314,7 +332,7 @@ class App:
             self.root.destroy()
 
 
-def show(threads: int, camera: int, video: Path | None):
+def show(threads: int, camera: int, video: Path | None, whisper=False):
     root = tk.Tk()
-    App(root, threads, camera, video)
+    App(root, threads, camera, video, whisper)
     root.mainloop()

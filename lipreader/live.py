@@ -27,6 +27,7 @@ def listen(
     video: Path | None = None,
     preview: Preview | None = None,
     threshold: float = 0.032,
+    whisper: Callable[[], bool] | None = None,
 ):
     tracker = Tracker()
     detector = Segmenter(threshold=threshold)
@@ -48,6 +49,8 @@ def listen(
         for timestamp, frame in sample(timed_frames()):
             if stop.is_set():
                 break
+            if whisper is not None:
+                detector.whisper = whisper()
             if frame is None:
                 window = detector.finish()
             else:

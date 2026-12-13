@@ -15,6 +15,7 @@ from .language import English
 from .live import listen
 from .model import Reader
 from .target import Target, UnsafeTarget
+from .terms import Terms
 from .vision import Tracker
 
 REPLAY = ROOT / "test.mp4"
@@ -62,7 +63,9 @@ class Writer:
 class Session:
     def __init__(self, reader, english, request):
         self.reader, self.english = reader, english
-        self.text = Paragraph(local_profile(request["whisper"]))
+        terms = Terms(request.get("vocabulary", []))
+        english.set_terms(terms)
+        self.text = Paragraph(local_profile(request["whisper"]), terms)
         self.can_learn = False
         self.stop = threading.Event()
         self.request = request

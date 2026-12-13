@@ -2,12 +2,14 @@
 
 from .english import sentence
 from .profile import PROFILE, Profile
+from .terms import Terms
 from .worker import Caption
 
 
 class Paragraph:
-    def __init__(self, profile: Profile):
+    def __init__(self, profile: Profile, terms: Terms | None = None):
         self.profile = profile
+        self.terms = terms or Terms()
         self.committed = ""
         self.draft = ""
         self.raw = []
@@ -15,6 +17,7 @@ class Paragraph:
     def revise(self, caption: Caption) -> str:
         phrase = caption.prediction.text(self.profile)
         text = sentence(" ".join(filter(None, [self.committed, phrase])))
+        text = self.terms.spell(text)
         if caption.final:
             if phrase:
                 self.raw.append(caption.prediction.raw)

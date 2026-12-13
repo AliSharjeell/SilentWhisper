@@ -127,9 +127,24 @@ class Target:
             raise UnsafeTarget("Clear the selection before dictating.")
         if caret.GetAttributeValue(self.ui.UIA_IsReadOnlyAttributeId) == True:
             raise UnsafeTarget("This field is read-only.")
+        if self.element.CurrentControlType == self.ui.UIA_EditControlTypeId:
+            value = self.element.GetCurrentPattern(self.ui.UIA_ValuePatternId)
+            if value:
+                field = value.QueryInterface(self.ui.IUIAutomationValuePattern)
+                if field.CurrentIsReadOnly:
+                    raise UnsafeTarget("This field is read-only.")
+                # Empty web inputs can expose the accessibility label as a range.
+                if not field.CurrentValue:
+                    return Caret("", ""), caret
         left, right = caret.Clone(), caret.Clone()
         left.MoveEndpointByUnit(0, 0, -64)
         right.MoveEndpointByUnit(1, 0, 64)
+        # Chromium can move outside the focused textarea into other page content.
+        document = pattern.DocumentRange
+        if left.CompareEndpoints(0, document, 0) < 0:
+            left.MoveEndpointByRange(0, document, 0)
+        if right.CompareEndpoints(1, document, 1) > 0:
+            right.MoveEndpointByRange(1, document, 1)
         return Caret(left.GetText(-1)[-64:], right.GetText(-1)[:64]), caret
 
     def _message(self, msg, wparam=0, lparam=0):

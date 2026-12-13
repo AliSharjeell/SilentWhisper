@@ -47,7 +47,7 @@ export function Notch() {
         pending ? <LoaderCircle className="spin" size={17}/> :
         <span className="bars"><i/><i/><i/><i/><i/></span>}
       <span className="island-text"><span>{text || message}</span></span>
-      {since > 0 && <Timer since={since}/>}
+      {!done && since > 0 && <Timer since={since}/>}
     </div>
     {warn && <div className="island-warning">Typing paused · Review in Webcam to Text</div>}
   </div>

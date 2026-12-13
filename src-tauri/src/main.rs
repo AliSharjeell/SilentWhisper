@@ -15,7 +15,9 @@ use tauri::{
 use tauri_plugin_global_shortcut::ShortcutState;
 use windows_sys::Win32::{
     Foundation::RECT,
-    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, ShowWindow, SW_SHOWNOACTIVATE},
+    UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE,
+    },
 };
 
 fn reveal(app: &AppHandle) {
@@ -23,6 +25,17 @@ fn reveal(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+fn hide_notch(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("notch") {
+        if let Ok(hwnd) = window.hwnd() {
+            // The notch also uses ShowWindow to open without activation.
+            unsafe {
+                ShowWindow(hwnd.0 as _, SW_HIDE);
+            }
+        }
     }
 }
 
@@ -78,8 +91,8 @@ fn begin(app: &AppHandle, mode: &str, hwnd: isize) -> Result<(), String> {
     }
     if mode == "live" {
         let _ = notch(app, hwnd);
-    } else if let Some(window) = app.get_webview_window("notch") {
-        let _ = window.hide();
+    } else {
+        hide_notch(app);
     }
     Ok(())
 }

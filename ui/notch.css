@@ -7,6 +7,7 @@
 .island::after { right: -15px; background: radial-gradient(circle at bottom right, transparent 14px, #020203 15px); }
 .island-line { display: flex; align-items: center; gap: 14px; }
 .island-line > svg { flex-shrink: 0; }
+.island-text > span { margin-right: auto; }
 .island-text { color: #fafafa; font-size: 15px; font-weight: 545; white-space: nowrap; overflow: hidden;
   display: flex; justify-content: flex-end; flex: 1; }
 .island-line time { font-size: 12px; font-variant-numeric: tabular-nums; color: #aaaab0; }

@@ -125,9 +125,12 @@ fn receive(app: &AppHandle, event: Value) {
         let app = app.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(1300));
-            if app.state::<Shared>().lock().unwrap().generation == generation {
-                let _ = app.get_webview_window("notch").map(|w| w.hide());
-            }
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if handle.state::<Shared>().lock().unwrap().generation == generation {
+                    crate::hide_notch(&handle);
+                }
+            });
         });
     }
 }

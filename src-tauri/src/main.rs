@@ -72,6 +72,11 @@ fn snapshot(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
+fn correct(app: AppHandle, text: String) -> Result<(), String> {
+    app.state::<Shared>().lock().unwrap().correct(&text)
+}
+
+#[tauri::command]
 fn stop(app: AppHandle) -> Result<(), String> {
     app.state::<Shared>().lock().unwrap().stop()?;
     broadcast(&app, json!({"type":"stopping"}));
@@ -169,6 +174,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             preferences::save,
+            correct,
             test,
             stop,
             quit

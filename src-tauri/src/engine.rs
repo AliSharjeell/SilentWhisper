@@ -74,6 +74,13 @@ impl Engine {
         Ok(())
     }
 
+    pub fn correct(&mut self, text: &str) -> Result<(), String> {
+        if !self.mode.is_empty() || text.trim().is_empty() || text.len() > 300 {
+            return Err("Edit one short phrase after stopping your test.".into());
+        }
+        self.write(json!({"action":"correct", "text":text}))
+    }
+
     pub fn shutdown(&mut self) {
         if let Some(mut child) = self.child.take() {
             drop(child.stdin.take());

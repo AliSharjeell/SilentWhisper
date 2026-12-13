@@ -10,12 +10,12 @@ from time import perf_counter
 import cv2
 
 from .assets import ROOT
-from .dictation import Paragraph
+from .dictation import Paragraph, correct_test, local_profile
 from .language import English
 from .live import listen
 from .model import Reader
-from .profile import Profile
 from .target import Target, UnsafeTarget
+from .vision import Tracker
 
 REPLAY = ROOT / "test.mp4"
 lock = threading.Lock()
@@ -60,9 +60,10 @@ class Writer:
 
 
 class Session:
-    def __init__(self, reader, english, profile, request):
+    def __init__(self, reader, english, request):
         self.reader, self.english = reader, english
-        self.text = Paragraph(profile)
+        self.text = Paragraph(local_profile(request["whisper"]))
+        self.can_learn = False
         self.stop = threading.Event()
         self.request = request
         self.thread = threading.Thread(target=self.run, name="capture")
@@ -116,10 +117,23 @@ class Session:
                 finally:
                     if self.writer:
                         self.writes.submit(self.writer.close).result()
+            self.can_learn = req["mode"] == "test" and len(self.text.raw) == 1
         except Exception as exc:  # noqa: BLE001 - report camera/decoder errors across IPC
             emit("error", message=str(exc))
         finally:
-            emit("done", text=self.text.committed)
+            emit("done", text=self.text.committed, canLearn=self.can_learn)
+
+    def correct(self, text):
+        if not self.can_learn:
+            return
+        try:
+            if correct_test(self.request["mode"], self.request["whisper"], self.text, text):
+                self.can_learn = False
+                emit("learned")
+            else:
+                emit("error", message="Keep at least two matching words close to the correction.")
+        except OSError:
+            emit("error", message="Couldn't save the local correction.")
 
 
 def main():
@@ -128,7 +142,9 @@ def main():
 
         comtypes.client.GetModule("UIAutomationCore.dll")
     cv2.setNumThreads(1)
-    reader, english, profile = Reader(), English(), Profile.load()
+    reader, english = Reader(), English()
+    # Load the landmark runtime once before the first shortcut, with the camera off.
+    Tracker().close()
     emit("ready", replay=REPLAY.is_file())
     current = None
     try:
@@ -137,11 +153,13 @@ def main():
             if request["action"] == "stop":
                 if current:
                     current.stop.set()
+            elif request["action"] == "correct" and current:
+                current.correct(request["text"])
             elif request["action"] == "start" and request["mode"] in {"test", "live", "replay"}:
                 if current:
                     current.stop.set()
                     current.thread.join()
-                current = Session(reader, english, profile, request)
+                current = Session(reader, english, request)
                 current.thread.start()
     finally:
         if current:

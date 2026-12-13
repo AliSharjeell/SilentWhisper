@@ -25,7 +25,7 @@ def spans(source: list[str], target: list[str]):
     edits = SequenceMatcher(None, source, target, autojunk=False).get_opcodes()
     merged = []
     for edit in edits:
-        kind, a, b, c, d = edit
+        kind, _, b, _, d = edit
         if kind != "equal" and len(merged) >= 2:
             _, start, _, begin, _ = merged[-2]
             gap, left, right, _, _ = merged[-1]

@@ -28,17 +28,32 @@ FONT = "Segoe UI"
 
 def label(parent, text, size=10, color=INK, bold=False, **extra):
     return tk.Label(
-        parent, text=text, bg=parent.cget("bg"), fg=color, anchor="w",
-        font=(FONT, size, "bold" if bold else "normal"), **extra,
+        parent,
+        text=text,
+        bg=parent.cget("bg"),
+        fg=color,
+        anchor="w",
+        font=(FONT, size, "bold" if bold else "normal"),
+        **extra,
     )
 
 
 def button(parent, text, action, primary=False):
     return tk.Button(
-        parent, text=text, command=action, bg=TEAL if primary else "#E5ECE8",
-        fg=WHITE if primary else INK, activebackground="#B5EBD9", activeforeground=INK,
-        relief="flat", borderwidth=0, font=(FONT, 10, "bold"), cursor="hand2",
-        padx=16, pady=8, highlightthickness=0,
+        parent,
+        text=text,
+        command=action,
+        bg=TEAL if primary else "#E5ECE8",
+        fg=WHITE if primary else INK,
+        activebackground="#B5EBD9",
+        activeforeground=INK,
+        relief="flat",
+        borderwidth=0,
+        font=(FONT, 10, "bold"),
+        cursor="hand2",
+        padx=16,
+        pady=8,
+        highlightthickness=0,
     )
 
 
@@ -73,8 +88,14 @@ class App:
         self.power.pack(side="right")
         self.pinned = tk.BooleanVar(self.root)
         tk.Checkbutton(
-            header, text="Keep on top", variable=self.pinned, bg=PAPER,
-            activebackground=PAPER, fg=INK, font=(FONT, 10), cursor="hand2",
+            header,
+            text="Keep on top",
+            variable=self.pinned,
+            bg=PAPER,
+            activebackground=PAPER,
+            fg=INK,
+            font=(FONT, 10),
+            cursor="hand2",
             command=lambda: self.root.attributes("-topmost", self.pinned.get()),
         ).pack(side="right", padx=(0, 14))
         label(header, "English    /    On device", 10, MUTED).pack(side="right", padx=20)
@@ -120,8 +141,18 @@ class App:
         self.latency = label(top, "", 9, MUTED)
         self.latency.pack(side="right")
         self.text = tk.Text(
-            right, wrap="word", font=(FONT, 16), fg=INK, bg=WHITE, insertbackground=TEAL,
-            spacing3=6, borderwidth=0, highlightthickness=0, height=2, width=1, undo=True,
+            right,
+            wrap="word",
+            font=(FONT, 16),
+            fg=INK,
+            bg=WHITE,
+            insertbackground=TEAL,
+            spacing3=6,
+            borderwidth=0,
+            highlightthickness=0,
+            height=2,
+            width=1,
+            undo=True,
         )
         self.text.pack(fill="both", expand=True, padx=20, pady=4)
         self.text.bind("<Configure>", lambda e: self.draft.configure(wraplength=e.width))
@@ -155,7 +186,12 @@ class App:
             if not self.stop.is_set():
                 self.events.put("opening")
                 listen(
-                    self.reader, self.english, self.events.put, self.stop, self.camera, self.video,
+                    self.reader,
+                    self.english,
+                    self.events.put,
+                    self.stop,
+                    self.camera,
+                    self.video,
                     preview=lambda *args: self.previews.append(render(*args)),
                 )
         except Exception as error:  # noqa: BLE001 - show worker failures on the GUI thread
@@ -171,15 +207,21 @@ class App:
             elif isinstance(event, Exception) and not self.closing:
                 messagebox.showerror("Webcam to Text", str(event), parent=self.root)
             elif event == "opening":
-                self.screen.itemconfigure(self.notice, text="Opening video…" if self.video else "Opening camera…")
+                self.screen.itemconfigure(
+                    self.notice, text="Opening video…" if self.video else "Opening camera…"
+                )
             elif event == "closed":
                 self.running = False
                 self.previews.clear()
                 self.state.configure(text="Stopped")
-                self.power.configure(text="Replay" if self.video else "Start camera", state="normal")
+                self.power.configure(
+                    text="Replay" if self.video else "Start camera", state="normal"
+                )
                 self.screen.itemconfigure(self.picture, image="")
                 self.photo = None
-                self.screen.itemconfigure(self.notice, text="Replay finished" if self.video else "Camera off")
+                self.screen.itemconfigure(
+                    self.notice, text="Replay finished" if self.video else "Camera off"
+                )
                 self.hint.configure(text="Edit or copy your transcript at any time.")
                 self.rate.configure(text="")
                 self.draft.configure(text="")
@@ -210,7 +252,9 @@ class App:
                 alternative = raw if len(raw) <= 78 else raw[:77] + "…"
                 self.footer.configure(text=f"Before corrections    /    {alternative}")
             else:
-                self.footer.configure(text="Review before copying. Green text is a draft and can change.")
+                self.footer.configure(
+                    text="Review before copying. Green text is a draft and can change."
+                )
 
     def copy(self):
         text = self.text.get("1.0", "end-1c").strip()
@@ -238,7 +282,8 @@ class App:
         corrected = askstring(
             "Correct last phrase",
             "Enter the intended words. Matching corrections are saved locally.",
-            initialvalue=previous, parent=self.root,
+            initialvalue=previous,
+            parent=self.root,
         )
         if not corrected or not corrected.strip():
             return
@@ -252,7 +297,9 @@ class App:
             self.profile.save()
             self.footer.configure(text="Saved correction on this laptop.")
         else:
-            self.footer.configure(text="No new pattern learned. A correction needs nearby matching words.")
+            self.footer.configure(
+                text="No new pattern learned. A correction needs nearby matching words."
+            )
 
     def close(self):
         if not self.closing:

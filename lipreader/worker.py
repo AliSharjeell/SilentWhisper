@@ -18,6 +18,7 @@ class Caption:
     elapsed: float
     at: float
 
+
 class Decoder:
     def __init__(self, reader: Reader, emit: Callable[[Caption], None], english: English | None):
         self.reader = reader

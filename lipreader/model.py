@@ -32,7 +32,9 @@ def decode(log_probs: np.ndarray, tokens: list[str]) -> list[Word]:
             score = float(np.exp(log_probs[frame, token]))
             if words and not piece.startswith("▁"):
                 previous = words.pop()
-                words.append(Word(previous.text + piece, previous.frame, min(previous.score, score)))
+                words.append(
+                    Word(previous.text + piece, previous.frame, min(previous.score, score))
+                )
             else:
                 words.append(Word(piece.removeprefix("▁"), frame, score))
         last = token

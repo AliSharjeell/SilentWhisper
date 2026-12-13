@@ -9,7 +9,9 @@ from lipreader.worker import Decoder
 
 
 def observation(n):
-    return Mouth(np.full((88, 88), n % 256, np.uint8), np.array([n % 2 * 0.1, 0, 0, 0, 0]), (0, 0), 80)
+    return Mouth(
+        np.full((88, 88), n % 256, np.uint8), np.array([n % 2 * 0.1, 0, 0, 0, 0]), (0, 0), 80
+    )
 
 
 def test_rest_does_not_trigger_speech():

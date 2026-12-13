@@ -57,17 +57,28 @@ def main():
         profile = Profile() if args.raw else Profile.load()
 
         def emit(caption: Caption):
-            print(json.dumps({
-                "time": round(caption.at, 2),
-                "final": caption.final,
-                "text": caption.prediction.text(profile),
-                "raw": caption.prediction.raw,
-                "decode_ms": round(caption.elapsed * 1000),
-            }), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "time": round(caption.at, 2),
+                        "final": caption.final,
+                        "text": caption.prediction.text(profile),
+                        "raw": caption.prediction.raw,
+                        "decode_ms": round(caption.elapsed * 1000),
+                    }
+                ),
+                flush=True,
+            )
 
         try:
-            listen(Reader(args.threads), None if args.raw else English(), emit,
-                   Event(), camera=args.camera, video=args.video)
+            listen(
+                Reader(args.threads),
+                None if args.raw else English(),
+                emit,
+                Event(),
+                camera=args.camera,
+                video=args.video,
+            )
         except KeyboardInterrupt:
             pass
     else:

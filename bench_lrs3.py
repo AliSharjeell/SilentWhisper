@@ -5,7 +5,6 @@ import statistics
 from pathlib import Path
 from time import perf_counter
 
-import numpy as np
 import pyarrow.parquet as pq
 
 from lipreader.beam import candidates

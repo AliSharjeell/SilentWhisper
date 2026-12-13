@@ -13,13 +13,27 @@ from scipy.signal import butter, sosfilt
 
 
 def periodicity(source: Path):
-    raw = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", str(source), "-vn", "-ar", "8000",
-        "-ac", "1", "-f", "f32le", "-",
-    ])
+    raw = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(source),
+            "-vn",
+            "-ar",
+            "8000",
+            "-ac",
+            "1",
+            "-f",
+            "f32le",
+            "-",
+        ]
+    )
     # Remove rumble and room hum that can dominate a close microphone.
-    samples = sosfilt(butter(4, 120, "highpass", fs=8000, output="sos"),
-                      np.frombuffer(raw, dtype=np.float32))
+    samples = sosfilt(
+        butter(4, 120, "highpass", fs=8000, output="sos"), np.frombuffer(raw, dtype=np.float32)
+    )
     frames = np.lib.stride_tricks.sliding_window_view(samples, 320)[::160]
     voiced = []
     # Compare each active 40 ms window with delayed copies 2.5 to 12 ms away.

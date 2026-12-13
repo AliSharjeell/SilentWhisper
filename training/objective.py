@@ -32,14 +32,20 @@ def example(data, table, target):
     mapping = np.zeros_like(logits, dtype=np.int16)
     mapping[:, 1:] = lookup[ids]
     return Example(
-        torch.from_numpy(x), torch.from_numpy(basis.astype(np.float16)),
-        torch.from_numpy(logits), torch.from_numpy(mapping), torch.tensor(inverse + 1).long(),
+        torch.from_numpy(x),
+        torch.from_numpy(basis.astype(np.float16)),
+        torch.from_numpy(logits),
+        torch.from_numpy(mapping),
+        torch.tensor(inverse + 1).long(),
     )
 
 
 def network():
     model = nn.Sequential(
-        nn.Linear(INPUTS, 24), nn.Tanh(), nn.Linear(24, OUTPUTS), nn.Tanh(),
+        nn.Linear(INPUTS, 24),
+        nn.Tanh(),
+        nn.Linear(24, OUTPUTS),
+        nn.Tanh(),
     )
     nn.init.zeros_(model[2].weight)
     nn.init.zeros_(model[2].bias)
@@ -60,7 +66,11 @@ def batch_loss(model, examples):
     merged = torch.zeros(*scores.shape[:2], int(mapping.max()) + 1)
     merged.scatter_add_(2, mapping, scores)
     loss = nn.functional.ctc_loss(
-        merged.clamp_min(1e-9).log(), targets, lengths, sizes, reduction="mean",
+        merged.clamp_min(1e-9).log(),
+        targets,
+        lengths,
+        sizes,
+        reduction="mean",
     )
     return loss + 0.015 * changes.square().mean()
 

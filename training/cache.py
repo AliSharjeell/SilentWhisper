@@ -25,8 +25,13 @@ def encode(clip: Clip, reader: Reader, folder: Path):
     temp = path.with_suffix(".part")
     with temp.open("wb") as out:
         np.savez(
-            out, group=clip.group, label=clip.label, split=clip.split,
-            indices=top.astype(np.uint16), scores=scores, blank=logp[:, 0],
+            out,
+            group=clip.group,
+            label=clip.label,
+            split=clip.split,
+            indices=top.astype(np.uint16),
+            scores=scores,
+            blank=logp[:, 0],
             mean=clip.frames.mean(axis=(1, 2)).astype(np.float32),
             contrast=clip.frames.std(axis=(1, 2)).astype(np.float32),
         )

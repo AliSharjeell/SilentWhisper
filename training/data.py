@@ -41,8 +41,12 @@ def talks(path: Path):
             parts = [first, archive.next(), archive.next()]
             key = first.name.split(".")[0]
             for member, suffix in zip(parts, (".roi.npy", ".txt", ".json"), strict=True):
-                if (not member or not member.isfile() or member.size > 20_000_000
-                        or member.name != key + suffix):
+                if (
+                    not member
+                    or not member.isfile()
+                    or member.size > 20_000_000
+                    or member.name != key + suffix
+                ):
                     raise ValueError(f"Bad clip record at {key}")
             pixels, text, metadata = [archive.extractfile(m).read() for m in parts]
             info = json.loads(metadata)

@@ -48,9 +48,10 @@ def main():
                 scores = lm.scores(texts)
                 for j, w in enumerate(language):
                     for k, b in enumerate(bonuses):
-                        joint = [s + w * (l + b * len(t.split()))
-                                 for (t, s), l in zip(choices, scores)]
-                        edits[i,j,k] += errors(target, normalize(texts[int(np.argmax(joint))]))
+                        joint = [
+                            s + w * (l + b * len(t.split())) for (t, s), l in zip(choices, scores)
+                        ]
+                        edits[i, j, k] += errors(target, normalize(texts[int(np.argmax(joint))]))
     for strength, table in zip(scales, edits):
         print("Strength", strength, "rows", language, "columns", bonuses)
         print(table)

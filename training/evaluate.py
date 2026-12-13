@@ -25,8 +25,11 @@ def compare(folder, path, split, *, rank=True):
     for sample in sorted(folder.glob("*.npz")):
         with np.load(sample, allow_pickle=False) as data:
             subset = str(data["split"])
-            if (subset == "train" and str(data["group"]).startswith("whisper/")
-                    and int(sample.stem[:8], 16) % 6 == 0):
+            if (
+                subset == "train"
+                and str(data["group"]).startswith("whisper/")
+                and int(sample.stem[:8], 16) % 6 == 0
+            ):
                 subset = "whisper_dev"
             if subset != split:
                 continue
@@ -44,7 +47,11 @@ def compare(folder, path, split, *, rank=True):
                 raw = greedy(logits, tokens)
                 counts[name] += errors(target, normalize(raw))
                 if lm:
-                    text = (lm.choose(candidates(logits, tokens), whisper=name == "adapter") or raw) if raw else ""
+                    text = (
+                        (lm.choose(candidates(logits, tokens), whisper=name == "adapter") or raw)
+                        if raw
+                        else ""
+                    )
                     counts[name + "_ranked"] += errors(target, normalize(text))
     if not counts["words"]:
         raise ValueError(f"No data in {split} split")

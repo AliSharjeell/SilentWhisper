@@ -90,13 +90,19 @@ def train(folder, output, epochs, whisper_weight):
                 optimizer.step()
                 losses.append(loss.item())
         model.eval()
+
         def validate(rows):
             with torch.no_grad():
-                return sum(batch_loss(model, b).item() * len(b) for b in batches(rows, 24)) / len(rows)
+                return sum(batch_loss(model, b).item() * len(b) for b in batches(rows, 24)) / len(
+                    rows
+                )
 
         dev, whisper = validate(dev_set), validate(whispers)
-        print(f"Epoch {epoch} | train {np.mean(losses) if losses else 0:.5f} | "
-              f"spoken {dev:.5f} | whisper {whisper:.5f}", flush=True)
+        print(
+            f"Epoch {epoch} | train {np.mean(losses) if losses else 0:.5f} | "
+            f"spoken {dev:.5f} | whisper {whisper:.5f}",
+            flush=True,
+        )
         # Select for whispered recognition while retaining a spoken-speech guardrail.
         score = whisper + dev
         if score < best:

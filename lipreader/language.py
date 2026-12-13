@@ -37,7 +37,7 @@ class English:
         normalizer = np.log(np.exp(logits[:, :-1], out=logits[:, :-1]).sum(axis=2))
         return ((chosen - normalizer) * mask[:, 1:]).sum(axis=1)
 
-    def choose(self, options: list[tuple[str, float]]) -> str:
+    def choose(self, options: list[tuple[str, float]], *, whisper=False) -> str:
         if not options:
             return ""
         choices = [(t, s) for t, s in options[:8] if s >= options[0][1] - 4.0]
@@ -45,8 +45,9 @@ class English:
             return choices[0][0]
         scores = self.scores([t for t, _ in choices])
         # A word bonus counters a language model's bias toward shorter strings.
+        bonus = 8 if whisper else 4
         joint = [
-            visual + 0.25 * (score + 4 * len(text.split()))
+            visual + 0.25 * (score + bonus * len(text.split()))
             for (text, visual), score in zip(choices, scores)
         ]
         return choices[int(np.argmax(joint))][0]

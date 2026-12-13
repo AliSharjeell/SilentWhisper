@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lipreader.adaptation import Adapter
+from lipreader.adaptation import WEIGHTS, Adapter
 from lipreader.assets import MODELS
 from lipreader.beam import candidates
 from lipreader.english import errors, normalize
@@ -44,7 +44,7 @@ def compare(folder, path, split, *, rank=True):
                 raw = greedy(logits, tokens)
                 counts[name] += errors(target, normalize(raw))
                 if lm:
-                    text = (lm.choose(candidates(logits, tokens)) or raw) if raw else ""
+                    text = (lm.choose(candidates(logits, tokens), whisper=name == "adapter") or raw) if raw else ""
                     counts[name + "_ranked"] += errors(target, normalize(text))
     if not counts["words"]:
         raise ValueError(f"No data in {split} split")
@@ -55,7 +55,7 @@ def compare(folder, path, split, *, rank=True):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=Path(".local/ctc"))
-    parser.add_argument("--adapter", type=Path, default=Path(".local/epochs/best.npz"))
+    parser.add_argument("--adapter", type=Path, default=WEIGHTS)
     parser.add_argument("--split", choices=["dev", "whisper_dev", "test"], default="dev")
     parser.add_argument("--greedy", action="store_true")
     args = parser.parse_args()

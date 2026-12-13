@@ -61,3 +61,19 @@ def test_runtime_pool_stays_warm_when_delay_is_positive_or_never(monkeypatch):
     assert pool.reader is None and t1.closed
     assert events[-1][0] == "unloaded"
     pool.shutdown()
+
+
+def test_writer_coalesces_intermediate_drafts():
+    written = []
+
+    class FakeTarget:
+        def update(self, text):
+            written.append(text)
+
+    writer = bridge.Writer()
+    writer.target = FakeTarget()
+    assert writer.queue("I")
+    assert not writer.queue("I was")
+    assert not writer.queue("What's up my name is Ali")
+    writer.flush()
+    assert written == ["What's up my name is Ali"]

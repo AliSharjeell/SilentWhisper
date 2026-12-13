@@ -32,6 +32,8 @@ def emit(kind, **data):
 class Writer:
     def __init__(self):
         self.target = None
+        self._lock = threading.Lock()
+        self._pending: str | None = None
 
     def bind(self, hwnd):
         import comtypes
@@ -45,20 +47,37 @@ class Writer:
 
     def disable(self, error):
         self.target = None
+        with self._lock:
+            self._pending = None
+        print(f"[target] disabled: {error!r}", file=sys.stderr, flush=True)
         message = str(error) if isinstance(error, UnsafeTarget) else "Can't verify this text field."
         emit("warning", message=message + " Your transcript stays in the app.")
 
-    def update(self, text):
-        if self.target:
+    def queue(self, text: str) -> bool:
+        with self._lock:
+            already_queued = self._pending is not None
+            self._pending = text
+            return not already_queued
+
+    def flush(self):
+        while True:
+            with self._lock:
+                text = self._pending
+                self._pending = None
+            if text is None or not self.target:
+                return
             try:
                 self.target.update(text)
             except Exception as exc:  # noqa: BLE001 - never retarget after a write failure
                 self.disable(exc)
+                return
 
     def close(self):
         import comtypes
 
         self.target = None
+        with self._lock:
+            self._pending = None
         comtypes.CoUninitialize()
 
 
@@ -241,8 +260,8 @@ class Session:
     def caption(self, event):
         text = self.text.revise(event)
         emit("caption", text=text, final=event.final, ms=round(event.elapsed * 1000))
-        if self.writer:
-            self.writes.submit(self.writer.update, text)
+        if self.writer and self.writer.queue(text):
+            self.writes.submit(self.writer.flush)
 
     def run(self):
         req = self.request

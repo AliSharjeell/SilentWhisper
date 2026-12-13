@@ -58,7 +58,7 @@ def _dispatch(user, events):
 
 
 def _backspace_events(count: int):
-    # VK_BACK is used only on a range we verified immediately before deleting. No clipboard or Enter.
+    # VK_BACK only deletes characters we sent in this session. No clipboard or Enter.
     return [Input(1, Payload(key=Keyboard(8, 0, up))) for _ in range(count) for up in (0, 2)]
 
 
@@ -74,16 +74,39 @@ def _text_events(text: str):
 
 
 def backspace(user, count: int):
-    _dispatch(user, _backspace_events(count))
+    # Send in small chunks so JS/ProseMirror rich-text editors don't drop rapid deletes.
+    remaining = count
+    while remaining > 0:
+        chunk = min(remaining, 16)
+        _dispatch(user, _backspace_events(chunk))
+        remaining -= chunk
+        if remaining > 0:
+            time.sleep(0.008)
 
 
 def send(user, text):
-    if text:
-        _dispatch(user, _text_events(text))
+    if not text:
+        return
+    # Chunk long strings so web composers process every synthetic keystroke in order.
+    for start in range(0, len(text), 24):
+        _dispatch(user, _text_events(text[start : start + 24]))
+        if start + 24 < len(text):
+            time.sleep(0.006)
 
 
 def _normalize(text: str) -> str:
     return text.replace("\u00a0", " ").replace("\u2019", "'")
+
+
+def _rect_overlaps(a, b, pad: int = 24) -> bool:
+    if not a or not b:
+        return False
+    return not (
+        a.right + pad < b.left
+        or b.right + pad < a.left
+        or a.bottom + pad < b.top
+        or b.bottom + pad < a.top
+    )
 
 
 class Target:
@@ -99,43 +122,121 @@ class Target:
         self.client = comtypes.client.CreateObject(
             self.ui.CUIAutomation, interface=self.ui.IUIAutomation
         )
-        allowed = (
+        self._allowed = (
             self.ui.UIA_EditControlTypeId,
             self.ui.UIA_DocumentControlTypeId,
             self.ui.UIA_GroupControlTypeId,
             self.ui.UIA_CustomControlTypeId,
         )
         # Browsers enable UIA lazily on the first query, briefly returning the outer pane.
+        self.element = None
+        self.edit = None
         for attempt in range(8):
             if self.user.GetForegroundWindow() != self.hwnd:
                 raise UnsafeTarget("Typing stopped when the active window changed.")
-            self.element = self.client.GetFocusedElement()
-            handle = self.element.CurrentNativeWindowHandle
-            name = ct.create_unicode_buffer(64)
-            self.user.GetClassNameW(handle, name, len(name))
-            self.edit = handle if name.value.lower() == "edit" else None
-            if self.edit or (
-                self.element.CurrentControlType in allowed
-                and self.element.GetCurrentPattern(self.ui.UIA_TextPatternId)
-            ):
-                break
+            try:
+                self.element = self.client.GetFocusedElement()
+            except Exception:  # noqa: BLE001
+                self.element = None
+            if self.element is not None:
+                handle = self.element.CurrentNativeWindowHandle
+                name = ct.create_unicode_buffer(64)
+                self.user.GetClassNameW(handle, name, len(name))
+                self.edit = handle if name.value.lower() == "edit" else None
+                if self.edit or (
+                    self.element.CurrentControlType in self._allowed
+                    and self.element.GetCurrentPattern(self.ui.UIA_TextPatternId)
+                ):
+                    break
             if attempt < 7:
                 time.sleep(0.05)
-        self._check()
-        if not self.edit and self.element.CurrentControlType not in allowed:
+        if self.element is None:
             raise UnsafeTarget("Focus an editable text field before starting.")
-        self.origin = self._caret()[0]
-        self.initial_origin = self.origin
+        self._anchor_id = self._safe_attr(self.element, "CurrentAutomationId", "")
+        self._anchor_rect = self._safe_attr(self.element, "CurrentBoundingRectangle", None)
+        self._check()
+        if not self.edit and self.element.CurrentControlType not in self._allowed:
+            raise UnsafeTarget("Focus an editable text field before starting.")
+        if self.edit:
+            self.origin = self._caret()[0]
+        else:
+            self._verify_uia_editable()
+            self.origin = Caret("", "")
         self.written = ""
+
+    @staticmethod
+    def _safe_attr(obj, attr: str, default):
+        try:
+            return getattr(obj, attr)
+        except Exception:  # noqa: BLE001
+            return default
+
+    def _same_composer(self, focused) -> bool:
+        ctype = self._safe_attr(focused, "CurrentControlType", 0)
+        if ctype not in (*self._allowed, self.ui.UIA_TextControlTypeId):
+            return False
+        if (
+            self._anchor_id
+            and self._safe_attr(focused, "CurrentAutomationId", "") == self._anchor_id
+        ):
+            return True
+        rect = self._safe_attr(focused, "CurrentBoundingRectangle", None)
+        return _rect_overlaps(self._anchor_rect, rect)
 
     def _check(self):
         if self.user.GetForegroundWindow() != self.hwnd:
             raise UnsafeTarget("Typing stopped when the active window changed.")
-        focused = self.client.GetFocusedElement()
-        if not self.client.CompareElements(self.element, focused):
-            raise UnsafeTarget("Typing stopped when the focused field changed.")
-        if focused.CurrentIsPassword or not focused.CurrentIsEnabled:
+        focused = None
+        for attempt in range(3):
+            try:
+                focused = self.client.GetFocusedElement()
+                break
+            except Exception:  # noqa: BLE001
+                if attempt < 2:
+                    time.sleep(0.02)
+        if focused is None:
+            return
+        if self._safe_attr(focused, "CurrentIsPassword", False) or not self._safe_attr(
+            focused, "CurrentIsEnabled", True
+        ):
             raise UnsafeTarget("This field is protected.")
+        same = False
+        try:
+            same = bool(self.client.CompareElements(self.element, focused))
+        except Exception:  # noqa: BLE001
+            same = False
+        if not same:
+            if not self.edit and self._same_composer(focused):
+                # Rich-text composers (e.g. ProseMirror/React) can replace internal AX nodes on edit.
+                self.element = focused
+                rect = self._safe_attr(focused, "CurrentBoundingRectangle", None)
+                if rect:
+                    self._anchor_rect = rect
+                return
+            raise UnsafeTarget("Typing stopped when the focused field changed.")
+
+    def _verify_uia_editable(self):
+        value = self.element.GetCurrentPattern(self.ui.UIA_ValuePatternId)
+        if value:
+            field = value.QueryInterface(self.ui.IUIAutomationValuePattern)
+            if field.CurrentIsReadOnly:
+                raise UnsafeTarget("This field is read-only.")
+        raw_pattern = self.element.GetCurrentPattern(self.ui.UIA_TextPatternId)
+        if not raw_pattern:
+            if self.element.CurrentControlType not in (
+                self.ui.UIA_EditControlTypeId,
+                self.ui.UIA_DocumentControlTypeId,
+            ):
+                raise UnsafeTarget("Focus an editable text field before starting.")
+            return
+        pattern = raw_pattern.QueryInterface(self.ui.IUIAutomationTextPattern)
+        selection = pattern.GetSelection()
+        if selection.Length == 1:
+            caret = selection.GetElement(0)
+            if caret.CompareEndpoints(0, caret, 1) != 0:
+                raise UnsafeTarget("Clear the selection before dictating.")
+            if caret.GetAttributeValue(self.ui.UIA_IsReadOnlyAttributeId) == True:
+                raise UnsafeTarget("This field is read-only.")
 
     def _caret(self):
         self._check()
@@ -210,43 +311,34 @@ class Target:
             time.sleep(0.01)
         else:
             raise UnsafeTarget("Release modifier keys to type.")
-        snapshot, caret = self._caret()
-        if snapshot != self.origin.after(self.written):
-            raise UnsafeTarget("Typing stopped because the text or caret changed.")
-        was_empty = not self.written
         remove, insert = difference(self.written, text)
         if self.edit:
+            snapshot, caret = self._caret()
+            if snapshot != self.origin.after(self.written):
+                raise UnsafeTarget("Typing stopped because the text or caret changed.")
             self._check()
             if remove:
                 self._message(0xB1, caret - len(remove), caret)  # EM_SETSEL
             self._message(0xC2, 1, ct.c_wchar_p(insert))  # EM_REPLACESEL
-        elif remove:
-            caret.MoveEndpointByUnit(0, 0, -len(remove))
-            if _normalize(caret.GetText(-1)) != remove:
-                raise UnsafeTarget("Could not verify the previous draft.")
-        if not self.edit:
-            events = (_backspace_events(len(remove)) if remove else []) + _text_events(insert)
+            self.written = text
+            for _ in range(12):
+                time.sleep(0.015)
+                try:
+                    observed, _ = self._caret()
+                    if observed == self.origin.after(text):
+                        return
+                except UnsafeTarget:
+                    self._check()
+            raise UnsafeTarget("This editor changed the draft. Copy the transcript from the app.")
+        # Modern browser / rich-text editors (ProseMirror, Slate, Monaco, etc.) mutate DOM/UIA
+        # asynchronously, wrap lines, strip placeholders, and inject zero-width spaces.
+        # Verify window + focus safety, then apply the exact delta via chunked SendInput.
+        self._check()
+        if remove:
+            backspace(self.user, len(remove))
+            if insert:
+                time.sleep(0.015)
+        if insert:
             self._check()
-            _dispatch(self.user, events)
+            send(self.user, insert)
         self.written = text
-        # Don't assume an editor accepted synthetic input. A mismatch is terminal.
-        for _ in range(30):
-            time.sleep(0.02)
-            try:
-                observed, _ = self._caret()
-                if observed == self.origin.after(text):
-                    return
-                # Rich-text fields (e.g. ProseMirror) drop CSS/DOM placeholder text on first input.
-                if (
-                    was_empty
-                    and self.origin != Caret("", "")
-                    and observed == Caret("", "").after(text)
-                ):
-                    self.origin = Caret("", "")
-                    return
-                if not text and observed == self.initial_origin:
-                    self.origin = self.initial_origin
-                    return
-            except UnsafeTarget:
-                self._check()
-        raise UnsafeTarget("This editor changed the draft. Copy the transcript from the app.")

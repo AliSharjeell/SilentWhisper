@@ -17,7 +17,7 @@ Windows UI Automation verifies the original window, focused edit control, select
 
 **Whisper mode** is experimental. It lowers the mouth movement threshold and enables a small trained visual adapter. The held-out evaluation found no reliable accuracy gain. Start with normal mode and try Whisper if small movements go undetected. See [training and evaluation](training/README.md).
 
-Lip reading is ambiguous. Watch for missing or inserted words, names and numbers. The footer shows the original reading when the final text changes. Check important text before using it. See [measurements and limits](MEASUREMENTS.md).
+Lip reading is ambiguous. Watch for missing or inserted words, names and numbers. Check important text before using it. See [measurements and limits](MEASUREMENTS.md).
 
 ## Privacy and local files
 
@@ -38,6 +38,8 @@ npm run release
 ```
 
 The executable expects the project, Python environment and local models together. After native or frontend changes, quit the app and run `npm run release` again. For a development build use `npm start`. The earlier standalone Python viewer remains available via `uv run python -m lipreader app`. If the camera fails to open, check Windows camera access for desktop apps and close other camera programs.
+
+Run `.\scripts\install-shortcut.ps1` after the release build to add **Webcam to Text** to the current user's Windows Start menu. The shortcut points to this checkout. Keep the project in place.
 
 ## Replay and integrate
 

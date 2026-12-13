@@ -41,3 +41,11 @@ Decode timing begins when a window enters the queue. It excludes capture, startu
 The encoder uses both past and future frames within each window. The app recomputes drafts with additional context and replaces obsolete queued drafts. A continuous utterance is split at 6.4 seconds with 1.92 seconds shared between consecutive windows. The split uses greedy word timestamps and skips sentence rescoring at overlap boundaries. Words can still repeat or disappear near a cut. Short phrases with pauses work best.
 
 The app tracks one face and infers activity from lip movement. Smiling, chewing or head movement may cause false starts. Similar-looking sounds, uncommon names, side views, glare and a covered mouth can cause substantial errors. Review output before relying on it.
+
+## Windows desktop integration
+
+In a release-build smoke test, a test fixture supplied the unlabeled local clip at playback speed through the webcam interface. The real global shortcut started the session while a disposable Windows Edit control held focus. The field showed four successive drafts. A second shortcut press at 3.016 seconds triggered a final revision observed at 3.266 seconds. The surrounding text was intact, the paragraph appeared once and the notch dismissed without changing focus. This is one replay with a warm decoder. The 250 ms interval excludes camera startup and the time required to mouth the words.
+
+Additional checks exercised empty and populated WebView2 textareas, a moved caret, custom shortcut registration, both color themes, closing to the tray and reopening. The release app's separate physical webcam check reached 25 fps in Test mode and confirmed the camera went off after stop. It did not evaluate real-time speech accuracy. Editor support depends on the text range and selection information Windows can expose.
+
+For the training sources, evaluation split and 28 held-out whispered phrases, see the [whisper experiment](training/README.md).

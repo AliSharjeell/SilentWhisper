@@ -21,12 +21,15 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m lipreader")
     parser.add_argument("--threads", type=int, choices=range(1, 21), default=8)
     sub = parser.add_subparsers(dest="mode")
+    app = sub.add_parser("app", help="Open the desktop dictation window")
+    app.add_argument("--camera", type=int, default=0)
+    app.add_argument("--video", type=Path, help="Try the app with a local video")
     train = sub.add_parser("fit", help="Learn corrections from named clips")
     train.add_argument("videos", nargs="+", type=Path)
     train.add_argument("--reset", action="store_true", help="Replace existing corrections")
     read = sub.add_parser("read", help="Read a single short clip")
     read.add_argument("video", type=Path)
-    read.add_argument("--raw", action="store_true", help="Disable personal corrections")
+    read.add_argument("--raw", action="store_true", help="Use only greedy visual decoding")
     stream = sub.add_parser("stream", help="Emit draft and final caption events as JSON lines")
     stream.add_argument("--camera", type=int, default=0)
     stream.add_argument("--video", type=Path, help="Replay a video instead of the webcam")
@@ -68,7 +71,9 @@ def main():
         except KeyboardInterrupt:
             pass
     else:
-        parser.print_help()
+        from .desktop import show
+
+        show(args.threads, getattr(args, "camera", 0), getattr(args, "video", None))
 
 
 if __name__ == "__main__":

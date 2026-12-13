@@ -1,6 +1,7 @@
 """Private JSON-lines pipe between the Windows shell and the warm visual decoder."""
 
 import base64
+import gc
 import json
 import sys
 import threading
@@ -10,6 +11,7 @@ from time import perf_counter
 import cv2
 
 from .assets import ROOT
+from .camera import WarmCamera
 from .dictation import Paragraph, correct_test, local_profile
 from .language import English
 from .live import listen
@@ -60,12 +62,155 @@ class Writer:
         comtypes.CoUninitialize()
 
 
+class RuntimePool:
+    """Keep models, face tracker and webcam warm between sessions until an idle timeout."""
+
+    def __init__(self, unload_minutes: int = 5):
+        self._lock = threading.Lock()
+        self.reader: Reader | None = None
+        self.english: English | None = None
+        self.tracker: Tracker | None = None
+        self.camera = WarmCamera()
+        self.unload_minutes = unload_minutes
+        self._timer: threading.Timer | None = None
+        self._active = False
+        self._generation = 0
+
+    def _cancel_timer_locked(self):
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _schedule_locked(self, minutes: int, generation: int):
+        self._cancel_timer_locked()
+        if minutes <= 0:
+            return
+        timer = threading.Timer(minutes * 60.0, self.unload, args=(generation,))
+        timer.daemon = True
+        timer.start()
+        self._timer = timer
+
+    def ensure_loaded(self, announce_loading: bool = True) -> tuple[Reader, English, Tracker]:
+        with self._lock:
+            self._cancel_timer_locked()
+            need_reader = self.reader is None
+            need_english = self.english is None
+            need_tracker = self.tracker is None
+            if not (need_reader or need_english or need_tracker):
+                return self.reader, self.english, self.tracker
+        if announce_loading:
+            emit("loading")
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="warmup") as pool:
+            f_reader = pool.submit(Reader) if need_reader else None
+            f_english = pool.submit(English) if need_english else None
+            f_tracker = pool.submit(Tracker) if need_tracker else None
+            new_reader = f_reader.result() if f_reader else None
+            new_english = f_english.result() if f_english else None
+            new_tracker = f_tracker.result() if f_tracker else None
+        with self._lock:
+            if new_reader is not None:
+                self.reader = new_reader
+            if new_english is not None:
+                self.english = new_english
+            if new_tracker is not None:
+                self.tracker = new_tracker
+            result = (self.reader, self.english, self.tracker)
+        emit("ready", replay=REPLAY.is_file(), loaded=True)
+        return result
+
+    def begin_session(self, unload_minutes: int | None = None):
+        with self._lock:
+            self._active = True
+            self._cancel_timer_locked()
+            self._generation += 1
+            if unload_minutes is not None:
+                self.unload_minutes = int(unload_minutes)
+
+    def end_session(self):
+        unload_now = None
+        with self._lock:
+            self._active = False
+            generation = self._generation
+            minutes = self.unload_minutes
+            if minutes == 0:
+                unload_now = generation
+            elif minutes > 0:
+                self._schedule_locked(minutes, generation)
+        if unload_now is not None:
+            self.unload(expected_gen=unload_now)
+
+    def configure(self, unload_minutes: int, camera_index: int | None = None):
+        unload_now = None
+        with self._lock:
+            self.unload_minutes = int(unload_minutes)
+            if not self._active:
+                if (
+                    camera_index is not None
+                    and self.camera.index is not None
+                    and self.camera.index != int(camera_index)
+                ):
+                    self.camera.close()
+                self._generation += 1
+                generation = self._generation
+                loaded = any(
+                    (
+                        self.reader is not None,
+                        self.english is not None,
+                        self.tracker is not None,
+                        self.camera.index is not None,
+                    )
+                )
+                self._cancel_timer_locked()
+                if loaded:
+                    if self.unload_minutes == 0:
+                        unload_now = generation
+                    elif self.unload_minutes > 0:
+                        self._schedule_locked(self.unload_minutes, generation)
+        if unload_now is not None:
+            self.unload(expected_gen=unload_now)
+
+    def unload(self, expected_gen: int | None = None):
+        had_any = False
+        with self._lock:
+            if self._active:
+                return
+            if expected_gen is not None and expected_gen != self._generation:
+                return
+            self._cancel_timer_locked()
+            had_any = any(
+                (
+                    self.reader is not None,
+                    self.english is not None,
+                    self.tracker is not None,
+                    self.camera.index is not None,
+                )
+            )
+            self.camera.close()
+            if self.tracker is not None:
+                self.tracker.close()
+                self.tracker = None
+            self.reader = None
+            self.english = None
+        if had_any:
+            gc.collect()
+            emit("unloaded")
+
+    def shutdown(self):
+        with self._lock:
+            self._cancel_timer_locked()
+            self.camera.close()
+            if self.tracker is not None:
+                self.tracker.close()
+                self.tracker = None
+            self.reader = None
+            self.english = None
+
+
 class Session:
-    def __init__(self, reader, english, request):
-        self.reader, self.english = reader, english
-        terms = Terms(request.get("vocabulary", []))
-        english.set_terms(terms)
-        self.text = Paragraph(local_profile(request["whisper"]), terms)
+    def __init__(self, pool: RuntimePool, request):
+        self.pool = pool
+        self.terms = Terms(request.get("vocabulary", []))
+        self.text = Paragraph(local_profile(request["whisper"]), self.terms)
         self.can_learn = False
         self.stop = threading.Event()
         self.request = request
@@ -101,21 +246,27 @@ class Session:
 
     def run(self):
         req = self.request
+        self.pool.begin_session(req.get("unloadMinutes"))
         try:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="caret") as self.writes:
                 if self.writer:
-                    self.writes.submit(self.writer.bind, req["hwnd"]).result()
+                    self.writes.submit(self.writer.bind, req["hwnd"])
                 try:
+                    reader, english, tracker = self.pool.ensure_loaded(announce_loading=True)
+                    english.set_terms(self.terms)
                     if not self.stop.is_set():
                         listen(
-                            self.reader,
-                            self.english,
+                            reader,
+                            english,
                             self.caption,
                             self.stop,
                             camera=req["camera"],
                             video=REPLAY if req["mode"] == "replay" else None,
                             preview=self.preview,
                             whisper=lambda: req["whisper"],
+                            tracker=tracker,
+                            camera_pool=self.pool.camera,
+                            keep_camera=self.pool.unload_minutes != 0,
                         )
                 finally:
                     if self.writer:
@@ -124,6 +275,7 @@ class Session:
         except Exception as exc:  # noqa: BLE001 - report camera/decoder errors across IPC
             emit("error", message=str(exc))
         finally:
+            self.pool.end_session()
             emit("done", text=self.text.committed, canLearn=self.can_learn)
 
     def correct(self, text):
@@ -145,10 +297,8 @@ def main():
 
         comtypes.client.GetModule("UIAutomationCore.dll")
     cv2.setNumThreads(1)
-    reader, english = Reader(), English()
-    # Load the landmark runtime once before the first shortcut, with the camera off.
-    Tracker().close()
-    emit("ready", replay=REPLAY.is_file())
+    pool = RuntimePool()
+    pool.ensure_loaded(announce_loading=False)
     current = None
     try:
         for line in sys.stdin:
@@ -158,16 +308,19 @@ def main():
                     current.stop.set()
             elif request["action"] == "correct" and current:
                 current.correct(request["text"])
+            elif request["action"] == "configure":
+                pool.configure(request.get("unloadMinutes", 5), request.get("camera"))
             elif request["action"] == "start" and request["mode"] in {"test", "live", "replay"}:
                 if current:
                     current.stop.set()
                     current.thread.join()
-                current = Session(reader, english, request)
+                current = Session(pool, request)
                 current.thread.start()
     finally:
         if current:
             current.stop.set()
             current.thread.join()
+        pool.shutdown()
 
 
 if __name__ == "__main__":

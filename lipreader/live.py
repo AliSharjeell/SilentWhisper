@@ -7,7 +7,7 @@ from threading import Event
 
 import numpy as np
 
-from .camera import replay, webcam
+from .camera import WarmCamera, replay, webcam
 from .language import English
 from .model import Reader
 from .stream import Segmenter
@@ -28,11 +28,23 @@ def listen(
     preview: Preview | None = None,
     threshold: float = 0.032,
     whisper: Callable[[], bool] | None = None,
+    tracker: Tracker | None = None,
+    camera_pool: WarmCamera | None = None,
+    keep_camera: bool = False,
 ):
-    tracker = Tracker()
+    owned_tracker = tracker is None
+    if tracker is None:
+        tracker = Tracker()
+    else:
+        tracker.reset()
     detector = Segmenter(threshold=threshold)
     decoder = Decoder(reader, emit, english)
-    source = webcam(camera, stop) if video is None else replay(video, stop)
+    if video is not None:
+        source = replay(video, stop)
+    elif camera_pool is not None:
+        source = camera_pool.stream(camera, stop, keep_open=keep_camera)
+    else:
+        source = webcam(camera, stop)
     times = deque(maxlen=31)
     rate = 0.0
     timestamp = 0.0
@@ -65,5 +77,6 @@ def listen(
             decoder.submit(window, timestamp)
     finally:
         source.close()
-        tracker.close()
+        if owned_tracker:
+            tracker.close()
         decoder.close()

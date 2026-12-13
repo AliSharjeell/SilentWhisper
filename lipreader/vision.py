@@ -26,6 +26,10 @@ class Tracker:
         self.eye_vector = None
         self.offset = None
 
+    def reset(self):
+        self.eye_vector = None
+        self.offset = None
+
     def close(self):
         self.mesh.close()
 

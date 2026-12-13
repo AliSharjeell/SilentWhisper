@@ -19,6 +19,12 @@ SHARDS = [
     "fb92e4016d5537e5ff4b980a4b50973abfeb668bc1b61293cfbe1d907715a16d",
     "e2b338194a604e2ca92683c9aa499e70d9e5c79e829bab13cf7280bec89f86bc",
 ]
+EXTRA_SHARDS = [
+    "996ddc67550e1dc5c980070c76ba5ab6bcfd43c5b51d2319841c505d138bb2ea",
+    "6a06ace4a901a5ba12f5f5e2d21ad0500787807c8b4cc612658bf328794263e3",
+    "2089dfc6a9e09d991b6fec7d8c5a9db11ac0dadfeff2ad81641ebb3c64fe1895",
+    "4f7e35e352536586d229a4709521cfeac2addfb4620dd8715d4af840508d1966",
+]
 
 
 def fetch(url: str, target: Path, sha: str):
@@ -38,13 +44,18 @@ def fetch(url: str, target: Path, sha: str):
         temp.unlink(missing_ok=True)
 
 
-def main():
-    for i, digest in enumerate(SHARDS):
+def videos(start=0, end=2):
+    for i in range(start, end):
+        digest = (SHARDS + EXTRA_SHARDS)[i]
         fetch(
             f"https://huggingface.co/datasets/{LRS}/resolve/{LRS_REV}/gate_off/shard-{i:06}.tar",
             DATA / f"train{i}.tar",
             digest,
         )
+
+
+def main():
+    videos()
     fetch(
         "https://raw.githubusercontent.com/mpc001/auto_avsr/"
         "182b62837773ab01052d4ac21ef1d2203ea7d267/spm/unigram/unigram5000.model",

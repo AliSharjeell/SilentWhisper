@@ -30,25 +30,29 @@ def frames(path: Path) -> Iterator[tuple[float, np.ndarray]]:
         camera.release()
 
 
-def sample(source: Iterator[tuple[float, np.ndarray]]) -> Iterator[np.ndarray]:
+def sample(
+    source: Iterator[tuple[float, np.ndarray]],
+) -> Iterator[tuple[float, np.ndarray | None]]:
     """Select nearest frames on a uniform clock, bounding repeats across gaps."""
     last = None
     tick = 0
     for time, frame in source:
-        if last is None or time - last[0] > 0.25:
+        if last is None or time - last[0] > 0.3:
+            if last is not None:
+                yield time, None
             tick = time
         else:
             while tick < (time + last[0]) / 2:
-                yield last[1]
+                yield tick, last[1]
                 tick += 1 / FPS
         last = time, frame
     if last is not None and tick <= last[0] + 0.5 / FPS:
-        yield last[1]
+        yield tick, last[1]
 
 
 def extract(path: Path) -> list[Mouth | None]:
     tracker = Tracker()
     try:
-        return [tracker.track(frame) for frame in sample(frames(path))]
+        return [tracker.track(frame) if frame is not None else None for _, frame in sample(frames(path))]
     finally:
         tracker.close()

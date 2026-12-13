@@ -7,7 +7,7 @@ import numpy as np
 
 from .beam import candidates
 from .language import English
-from .model import FPS, Reader, Word, decode
+from .model import Reader, Word, decode
 from .profile import Profile
 from .vision import Mouth
 
@@ -119,25 +119,3 @@ class Segmenter:
             self.last_draft = length
             return Window(np.stack(self.images), False, self.start)
         return None
-
-
-class Clock:
-    """Resample live tracking results by capture time, with bounded catch-up."""
-
-    def __init__(self):
-        self.last_time = None
-        self.last_mouth = None
-        self.tick = 0
-
-    def feed(self, time: float, mouth: Mouth | None):
-        if self.last_time is None:
-            self.tick = time
-        elif time - self.last_time > 0.3:
-            # Break utterances across camera stalls.
-            yield from [None] * 7
-            self.tick = time
-        else:
-            while self.tick < (time + self.last_time) / 2:
-                yield self.last_mouth
-                self.tick += 1 / FPS
-        self.last_time, self.last_mouth = time, mouth

@@ -1,0 +1,84 @@
+/// <reference types="vite/client" />
+import { createRoot } from "react-dom/client"
+import { useEffect, useState } from "react"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { Glass, Switch } from "glisse"
+import {
+  AudioLines, CircleAlert, Cpu, FlaskConical, Globe2, Keyboard, Minus, Settings2,
+  Square, Waves, X
+} from "lucide-react"
+import { useEngine } from "./engine"
+import { Settings, Keys, Recorder, Theme } from "./Settings"
+import { Studio } from "./Studio"
+import { Notch } from "./Notch"
+import logo from "./mark.svg"
+import "./style.css"
+
+const pages = [
+  {label:"Dictation", icon:AudioLines},
+  {label:"Test mode", icon:FlaskConical},
+  {label:"Settings", icon:Settings2}
+]
+const win = getCurrentWindow()
+
+function App() {
+  const s = useEngine()
+  const [page, setPage] = useState(0)
+  const {engine:e, settings:p} = s
+  const alert = e.failure || s.notice
+  useEffect(() => {
+    if (e.mode === "live") setPage(0)
+    if (e.mode === "test" || e.mode === "replay") setPage(1)
+  }, [e.mode])
+  return <div className="shell">
+    <aside>
+      <Glass className="sidebar">
+        <div data-tauri-drag-region className="brand"><img src={logo} draggable={false} alt=""/>Webcam to Text</div>
+        <nav>{pages.map(({label,icon:Icon}, i) =>
+          <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
+            <Icon size={18}/>{label}
+            {((i === 0 && e.mode === "live") || (i === 1 && (e.mode === "test" || e.mode === "replay"))) &&
+              <i className="dot"/>}
+          </button>)}</nav>
+        <div className="spacer" data-tauri-drag-region/>
+        <div className="quick">
+          <div><Waves size={17}/> Whisper mode
+            <Switch aria-label="Whisper mode" title="Experimental small-motion detection"
+              disabled={!!e.mode} checked={p.whisper} onCheckedChange={whisper => s.save({whisper})}/></div>
+          <div><Keyboard size={17}/> Dictation shortcut</div>
+          <Recorder session={s}/>
+        </div>
+        <div className="model"><div className="chip"><Cpu size={18}/>
+          <i className={"dot" + (e.ready ? "" : " idle")}/></div>
+          <div><strong>{e.ready ? "Model ready" : e.failure ? "Model offline" : "Loading model…"}</strong>
+            <small>On this device</small></div>
+        </div>
+        <Theme session={s}/>
+      </Glass>
+    </aside>
+    <main>
+      <div className="titlebar" data-tauri-drag-region>
+        <button aria-label="Minimize" onClick={() => win.minimize()}><Minus size={15}/></button>
+        <button aria-label="Maximize" onClick={() => win.toggleMaximize()}><Square size={12}/></button>
+        <button aria-label="Close to tray" title="Close to tray" onClick={() => win.close()}><X size={16}/></button>
+      </div>
+      <div className="content">
+        <header className="heading" data-tauri-drag-region>
+          <h1>{pages[page].label}</h1>
+          <span className="language"><Globe2 size={15}/>English</span>
+        </header>
+        {page !== 2 && <div className="hint">{page === 1 ?
+          "Test your camera or replay a clip. Text stays in this window." :
+          e.mode === "live" ? <>Press <Keys shortcut={p.shortcut}/> again to finish this paragraph.</> :
+          p.shortcut ? <>Focus a text field and press <Keys shortcut={p.shortcut}/> to start dictating.</> :
+          "Set a global shortcut in the sidebar to enable dictation."}</div>}
+        {alert && <div className="notice"><CircleAlert size={17}/>{alert}
+          {!e.failure && <button className="icon" aria-label="Dismiss" onClick={() => s.setNotice("")}><X size={14}/></button>}
+        </div>}
+        {page === 2 ? <Settings session={s}/> : <Studio session={s} testing={page === 1}/>}
+      </div>
+    </main>
+  </div>
+}
+
+createRoot(document.getElementById("root")!).render(win.label === "notch" ? <Notch/> : <App/>)

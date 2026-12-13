@@ -73,6 +73,8 @@ class Session:
         now = perf_counter()
         if now < self.next_frame:
             return
+        if not self.next_frame:
+            emit("tracking")
         self.next_frame = now + 0.065
         height, width = frame.shape[:2]
         target = cv2.resize(frame, (768, round(768 * height / width)))

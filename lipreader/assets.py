@@ -14,6 +14,11 @@ FILES = {
     "tokens.json": "97f0f20cfebadaf51f7cdb9e7a26835fa0fbd6a956701434e899a4f9934d979c",
     "lipread_ctc.int8.onnx": "da02d72ee472eb3d7d50f7dd309bfe81973acb4cac8bb770dd86aa97872f195b",
 }
+ENGLISH_BASE = "https://huggingface.co/Xenova/distilgpt2/resolve/a41c10485c18a64b6606729b6a082330cbd8f49e"
+ENGLISH_FILES = {
+    "tokenizer.json": "cda20b8ca044949aa07ac4078420c80d1a57139d5f9f33700e46fb2d891e7c66",
+    "onnx/decoder_model_quantized.onnx": "1d3ab4d7e08ca9b8ea9a42dda13a05b7ff0f1b0c9bdc4f6eba27e7f0ceff8431",
+}
 
 
 def verify(path: Path, expected: str) -> bool:
@@ -21,17 +26,18 @@ def verify(path: Path, expected: str) -> bool:
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
-def ensure_models(directory: Path = MODELS) -> None:
+def ensure_models(directory: Path = MODELS, *, english: bool = False) -> None:
+    base, files = (ENGLISH_BASE, ENGLISH_FILES) if english else (BASE, FILES)
     directory.mkdir(exist_ok=True, parents=True)
-    for name, digest in FILES.items():
-        target = directory / name
+    for name, digest in files.items():
+        target = directory / Path(name).name
         if target.is_file() and verify(target, digest):
             continue
-        print(f"Downloading {name} (research / non-commercial weights)", file=sys.stderr)
+        print(f"Downloading {name}", file=sys.stderr)
         with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as out:
             temp = Path(out.name)
         try:
-            with urlopen(f"{BASE}/{name}", timeout=90) as src, temp.open("wb") as out:
+            with urlopen(f"{base}/{name}", timeout=90) as src, temp.open("wb") as out:
                 while block := src.read(1024 * 1024):
                     out.write(block)
             if not verify(temp, digest):
@@ -43,3 +49,4 @@ def ensure_models(directory: Path = MODELS) -> None:
 
 if __name__ == "__main__":
     ensure_models()
+    ensure_models(english=True)

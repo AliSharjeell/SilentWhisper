@@ -21,6 +21,8 @@ class Clip:
 
     @property
     def split(self):
+        if self.group.startswith("whisper/"):
+            return self.group.split("/")[-1]
         # Keep all clips from the same source talk together.
         bucket = int(hashlib.sha256(self.group.encode()).hexdigest()[:8], 16) % 10
         return "dev" if bucket == 0 else "train"

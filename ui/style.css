@@ -18,7 +18,7 @@
   --wash: #ffffff0b;
   --active: #ffffff13;
   --accent: #8cecd9;
-  --sidebar: rgba(9, 9, 11, 0.34);
+  --sidebar: transparent;
   --lg-on: #22bba0;
   --hint: #ffcf9f;
 }
@@ -33,7 +33,7 @@
   --wash: #10142009;
   --active: #ffffffad;
   --accent: #047968;
-  --sidebar: rgba(246, 248, 252, 0.42);
+  --sidebar: transparent;
   --lg-on: #0f9a83;
   --hint: #905219;
 }

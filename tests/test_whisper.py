@@ -46,7 +46,7 @@ def test_learned_adjustment_changes_probabilities_and_normalizes():
 
 def test_normal_mode_avoids_whisper_model():
     class Reader:
-        tokens = ["<blank>", "<unk>", "▁ONE", "▁TWO", "<eos>"]
+        tokens = ("<blank>", "<unk>", "▁ONE", "▁TWO", "<eos>")
 
         def predict(self, frames):
             return np.array([[-10, -10, 0, -10, -10]])
@@ -69,6 +69,6 @@ def test_training_never_overlaps_held_out_whisper_section(tmp_path):
     rows = []
     for time in (1, 10, 78, 79, 85):
         words = [[time + i, time + i + 1, 0.98, "word"] for i in range(3)]
-        rows.append(dict(words=words, logprob=-0.1, compression=1, no_speech=0))
+        rows.append({"words": words, "logprob": -0.1, "compression": 1, "no_speech": 0})
     path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
     assert [row[2] for row in segments(path)] == ["train", "test"]

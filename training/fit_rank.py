@@ -97,6 +97,7 @@ def report(samples, weights):
         if len(edits):
             costs += [edits[0], edits[(inputs @ weights).argmax()], edits.min()]
     print("Top CTC / learned / oracle word edits on nonempty paths", costs, flush=True)
+    return int(costs[1])
 
 
 def train(folder: Path, output: Path):
@@ -104,7 +105,15 @@ def train(folder: Path, output: Path):
     dev, dev_groups = load(folder, "dev")
     if train_groups & dev_groups:
         raise ValueError("The same talk appears in two splits")
-    weights = fit(training)
+    best = None
+    for reg in (0.0002, 0.0005, 0.002, 0.01):
+        candidate = fit(training, reg=reg)
+        dev_edits = report(dev, candidate)
+        print(f"shortlist reg={reg} dev edits {dev_edits}", flush=True)
+        if best is None or dev_edits < best[0]:
+            best = (dev_edits, reg, candidate)
+    _, selected, weights = best
+    print("Selected shortlist reg", selected, flush=True)
     report(training, weights)
     report(dev, weights)
     model = dict(zip(FEATURES, weights.tolist(), strict=True))

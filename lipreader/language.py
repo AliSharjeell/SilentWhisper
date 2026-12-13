@@ -8,12 +8,15 @@ from tokenizers import Tokenizer
 
 from .assets import MODELS, ensure_models
 from .english import sentence
+from .ranking import WEIGHTS, Ranker
+from .terms import Terms
 
 
 class English:
     def __init__(self, directory: Path = MODELS, threads: int = 4):
         ensure_models(directory, english=True)
         self.tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
+        self.ranker = Ranker() if WEIGHTS.is_file() else None
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
@@ -22,6 +25,10 @@ class English:
             sess_options=options,
             providers=["CPUExecutionProvider"],
         )
+
+    def set_terms(self, terms: Terms):
+        if self.ranker:
+            self.ranker.terms = terms
 
     def scores(self, texts: list[str]) -> np.ndarray:
         # Include a fixed start token and a common sentence boundary.

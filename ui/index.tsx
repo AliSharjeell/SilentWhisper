@@ -11,7 +11,6 @@ import { useEngine } from "./engine"
 import { Settings, Keys, Recorder, Theme } from "./Settings"
 import { Studio } from "./Studio"
 import { Notch } from "./Notch"
-import logo from "./mark.svg"
 import "./style.css"
 
 const pages = [
@@ -33,7 +32,7 @@ function App() {
   return <div className="shell">
     <aside>
       <div className="sidebar">
-        <div data-tauri-drag-region className="brand"><img src={logo} draggable={false} alt=""/>Silent Whisper</div>
+        <div data-tauri-drag-region className="brand">Silent Whisper</div>
         <nav>{pages.map(({label,icon:Icon}, i) =>
           <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}
@@ -49,9 +48,10 @@ function App() {
           <Recorder session={s}/>
         </div>
         <div className="model"><div className="chip"><Cpu size={18}/>
-          <i className={"dot" + (e.ready ? "" : " idle")}/></div>
-          <div><strong>{e.ready ? "Model ready" : e.failure ? "Model offline" : "Loading model…"}</strong>
-            <small>On this device</small></div>
+          <i className={"dot" + (e.ready && e.loaded && !e.loading ? "" : " idle")}/></div>
+          <div><strong>{e.failure ? "Model offline" : !e.ready || e.loading ? "Loading model…" :
+            e.loaded ? "Model ready" : "Model sleeping"}</strong>
+            <small>{e.ready && !e.loaded && !e.loading ? "Wakes on shortcut" : "On this device"}</small></div>
         </div>
         <Theme session={s}/>
       </div>

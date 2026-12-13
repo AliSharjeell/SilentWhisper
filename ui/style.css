@@ -18,7 +18,7 @@
   --wash: #ffffff0b;
   --active: #ffffff13;
   --accent: #8cecd9;
-  --sidebar: #101114dc;
+  --sidebar: rgba(9, 9, 11, 0.34);
   --lg-on: #22bba0;
   --hint: #ffcf9f;
 }
@@ -33,7 +33,7 @@
   --wash: #10142009;
   --active: #ffffffad;
   --accent: #047968;
-  --sidebar: #ecf1f4d6;
+  --sidebar: rgba(246, 248, 252, 0.42);
   --lg-on: #0f9a83;
   --hint: #905219;
 }
@@ -60,15 +60,13 @@ h2 { font-size: 17px; font-weight: 585; }
 strong { font-weight: 565; }
 .shell { display: grid; grid-template-columns: clamp(220px, 22vw, 264px) 1fr; height: 100%; }
 aside { position: relative; min-height: 0; border-right: 1px solid var(--line);
-  background: radial-gradient(ellipse 130% 62% at 0% 0%, #6bdac523, transparent 78%),
-    radial-gradient(ellipse 130% 60% at 50% 100%, #6e87eb22, transparent), var(--sidebar); }
+  background: var(--sidebar); }
 .sidebar { height: 100%; padding: 28px 18px 18px; display: flex; flex-direction: column; }
 .spacer { flex: 1; }
 .brand, .model, nav button, .quick > div, .keys, .heading, .language, .hint, .notice, .row, .quit {
   display: flex; align-items: center;
 }
-.brand { padding: 3px 5px 29px; font-size: 18px; gap: 10px; font-weight: 635; white-space: nowrap; }
-.brand img { width: 35px; pointer-events: none; }
+.brand { padding: 4px 6px 26px; font-size: 18px; font-weight: 635; white-space: nowrap; }
 nav { display: grid; gap: 4px; }
 nav button { width: 100%; padding: 11px 13px; gap: 11px; justify-content: start; border-radius: 12px;
   color: var(--muted); font-size: 15px; border: 1px solid transparent; }

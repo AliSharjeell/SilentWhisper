@@ -141,7 +141,9 @@ fn main() {
         )
         .manage(Shared::default())
         .setup(|app| {
-            app.manage(Mutex::new(preferences::load(app.handle())));
+            let prefs = preferences::load(app.handle());
+            preferences::apply_theme(app.handle(), &prefs.theme);
+            app.manage(Mutex::new(prefs));
             let menu = MenuBuilder::new(app)
                 .text("show", "Open Silent Whisper")
                 .separator()

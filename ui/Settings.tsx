@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { Button, SegmentedControl, Switch } from "glisse"
-import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Plus, Power, Sun, Waves, X } from "lucide-react"
+import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Plus, Power, Sun, Timer, Waves, X } from "lucide-react"
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import type { Preferences, Session } from "./engine"
 
@@ -110,6 +110,19 @@ export function Settings({session:s}: {session:Session}) {
       <Row icon={<FlipHorizontal2/>} label="Mirror preview" hint="Only changes the image you see.">
         <Switch aria-label="Mirror preview" checked={s.settings.mirror}
           onCheckedChange={mirror => s.save({mirror})}/>
+      </Row>
+      <Row icon={<Timer/>} label="Unload camera & model"
+        hint="Keep warm for fast shortcuts, then release when unused.">
+        <div className="select"><select aria-label="Unload delay" disabled={busy}
+          value={s.settings.unloadMinutes}
+          onChange={e => s.save({unloadMinutes:Number(e.target.value)})}>
+          <option value={0}>Immediately</option>
+          <option value={1}>After 1 minute</option>
+          <option value={5}>After 5 minutes</option>
+          <option value={15}>After 15 minutes</option>
+          <option value={30}>After 30 minutes</option>
+          <option value={-1}>Never</option>
+        </select><ChevronDown size={14}/></div>
       </Row>
     </div>
     <h2>Appearance</h2>

@@ -9,10 +9,13 @@ export type Preferences = {
   theme: "light" | "dark" | "system"
   mirror: boolean
   vocabulary: string[]
+  unloadMinutes: number
 }
 type Mode = "" | "test" | "live" | "replay"
 type Engine = {
   ready: boolean
+  loaded: boolean
+  loading: boolean
   mode: Mode
   stopping: boolean
   replay: boolean
@@ -26,11 +29,11 @@ export type Frame = {
   active: boolean
 }
 export type Update = Frame |
-  { type: "ready", replay: boolean } |
+  { type: "ready", replay: boolean, loaded?: boolean } |
   { type: "started", mode: Mode, shortcut: string } |
   { type: "caption", text: string, final: boolean, ms: number } |
   { type: "done", text: string, canLearn: boolean } |
-  { type: "learned" } |
+  { type: "learned" | "loading" | "unloaded" } |
   { type: "warning" | "error" | "offline", message: string } |
   { type: "bound" | "stopping" | "tracking" }
 
@@ -45,10 +48,10 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: []
+    shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5
   })
   const [engine, setEngine] = useState<Engine>({
-    ready: false, mode: "", stopping: false, replay: false, failure: null
+    ready: false, loaded: false, loading: false, mode: "", stopping: false, replay: false, failure: null
   })
   const [notice, setNotice] = useState("")
   const [frame, setFrame] = useState<Frame>()
@@ -63,7 +66,13 @@ export function useEngine() {
   useEvents(event => {
     switch(event.type) {
       case "ready":
-        setEngine(s => ({...s, ready: true, replay: event.replay}))
+        setEngine(s => ({...s, ready: true, loaded: event.loaded ?? true, loading: false, replay: event.replay}))
+        break
+      case "loading":
+        setEngine(s => ({...s, loading: true}))
+        break
+      case "unloaded":
+        setEngine(s => ({...s, loaded: false, loading: false}))
         break
       case "started":
         setExample("")
@@ -100,7 +109,7 @@ export function useEngine() {
         setWriting(false)
         setFrame(undefined)
         setEngine(s => ({...s, mode: "", stopping: false,
-          ...event.type === "offline" ? {ready: false, failure: event.message} : {}}))
+          ...event.type === "offline" ? {ready: false, loaded: false, loading: false, failure: event.message} : {}}))
         break
       default: setNotice(event.message); setWriting(false)
     }

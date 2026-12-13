@@ -24,7 +24,8 @@ export function Notch() {
         setText("")
         setPhase("opening")
         break
-      case "bound": setPhase("waiting"); break
+      case "loading": setPhase("loading"); break
+      case "bound": setPhase(p => p === "loading" ? p : "waiting"); break
       case "tracking": setPhase("watching"); break
       case "warning": setWarn(true); break
       case "caption": setText(event.text); break
@@ -38,8 +39,9 @@ export function Notch() {
     }
   })
   const done = phase === "done"
-  const pending = phase === "stopping" || phase === "opening" || phase === "waiting"
+  const pending = phase === "stopping" || phase === "opening" || phase === "waiting" || phase === "loading"
   const message = done ? "No words detected" : phase === "stopping" ? "Finishing…" :
+    phase === "loading" ? "Loading model…" :
     pending ? "Opening camera…" : "Ready to read your lips"
   return <div className="island" key={since}>
     <div className="island-line">

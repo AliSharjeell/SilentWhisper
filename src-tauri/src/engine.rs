@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub struct Engine {
     child: Option<Child>,
     ready: bool,
+    loaded: bool,
+    loading: bool,
     replay: bool,
     pub mode: String,
     pub stopping: bool,
@@ -34,7 +36,8 @@ fn root() -> Result<PathBuf, String> {
 
 impl Engine {
     pub fn info(&self) -> Value {
-        json!({"ready":self.ready,"replay":self.replay,"mode":self.mode,
+        json!({"ready":self.ready,"loaded":self.loaded,"loading":self.loading,
+               "replay":self.replay,"mode":self.mode,
                "stopping":self.stopping,"failure":self.failure})
     }
 
@@ -61,10 +64,20 @@ impl Engine {
         }
         self.write(json!({"action":"start","mode":mode,"hwnd":hwnd,
             "whisper":settings.whisper,"camera":settings.camera,
-            "vocabulary":settings.vocabulary}))?;
+            "vocabulary":settings.vocabulary,
+            "unloadMinutes":settings.unload_minutes}))?;
         self.mode = mode.into();
         self.generation += 1;
         Ok(())
+    }
+
+    pub fn configure(&mut self, settings: &crate::Settings) -> Result<(), String> {
+        if !self.ready {
+            return Ok(());
+        }
+        self.write(json!({"action":"configure",
+            "unloadMinutes":settings.unload_minutes,
+            "camera":settings.camera}))
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
@@ -106,17 +119,30 @@ pub fn broadcast(app: &AppHandle, event: Value) {
 
 fn receive(app: &AppHandle, event: Value) {
     let mut hide = None;
+    let mut sync_prefs = false;
     {
         let shared = app.state::<Shared>();
         let mut engine = shared.lock().unwrap();
         match event["type"].as_str() {
             Some("ready") => {
+                sync_prefs = !engine.ready;
                 engine.ready = true;
+                engine.loaded = event["loaded"].as_bool().unwrap_or(true);
+                engine.loading = false;
                 engine.replay = event["replay"].as_bool().unwrap_or(false);
+            }
+            Some("loading") => {
+                engine.loading = true;
+            }
+            Some("unloaded") => {
+                engine.loaded = false;
+                engine.loading = false;
             }
             Some("done" | "offline") => {
                 if event["type"] == "offline" {
                     engine.ready = false;
+                    engine.loaded = false;
+                    engine.loading = false;
                     engine.failure = event["message"].as_str().map(str::to_owned);
                 }
                 if engine.mode == "live" {
@@ -127,6 +153,14 @@ fn receive(app: &AppHandle, event: Value) {
             }
             _ => {}
         }
+    }
+    if sync_prefs {
+        let prefs = app
+            .state::<Mutex<crate::Settings>>()
+            .lock()
+            .unwrap()
+            .clone();
+        let _ = app.state::<Shared>().lock().unwrap().configure(&prefs);
     }
     broadcast(app, event);
     if let Some(generation) = hide {

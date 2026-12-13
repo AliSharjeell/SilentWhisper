@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::Mutex};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Theme};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+fn default_unload() -> i32 {
+    5
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Settings {
@@ -12,6 +16,19 @@ pub struct Settings {
     pub mirror: bool,
     #[serde(default)]
     pub vocabulary: Vec<String>,
+    #[serde(rename = "unloadMinutes", default = "default_unload")]
+    pub unload_minutes: i32,
+}
+
+pub fn apply_theme(app: &AppHandle, theme: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let mode = match theme {
+            "dark" => Some(Theme::Dark),
+            "light" => Some(Theme::Light),
+            _ => None,
+        };
+        let _ = window.set_theme(mode);
+    }
 }
 
 fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -32,6 +49,7 @@ pub fn load(app: &AppHandle) -> Settings {
             theme: "dark".into(),
             mirror: true,
             vocabulary: Vec::new(),
+            unload_minutes: default_unload(),
         });
     let requested = settings.shortcut.clone();
     settings.shortcut = [
@@ -63,7 +81,10 @@ pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
             "Use up to 256 English terms, each with 2–48 characters and up to four words.".into(),
         );
     }
-    if settings.camera > 9 || !matches!(settings.theme.as_str(), "light" | "dark" | "system") {
+    if settings.camera > 9
+        || !matches!(settings.theme.as_str(), "light" | "dark" | "system")
+        || !matches!(settings.unload_minutes, -1 | 0 | 1 | 5 | 15 | 30)
+    {
         return Err("Invalid preferences.".into());
     }
     let prefs = app.state::<Mutex<Settings>>();
@@ -92,5 +113,12 @@ pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
         let _ = app.global_shortcut().unregister(previous.shortcut.as_str());
     }
     *previous = settings.clone();
+    drop(previous);
+    apply_theme(&app, &settings.theme);
+    let _ = app
+        .state::<crate::engine::Shared>()
+        .lock()
+        .unwrap()
+        .configure(&settings);
     Ok(settings)
 }

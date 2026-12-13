@@ -74,7 +74,7 @@ class Profile:
                     len(right) if after == right else 0
                 )
                 if matches >= (2 if len(heard) == 1 else 1):
-                    votes[end, example.intended] += matches * count
+                    votes[end, example.intended] += (matches + len(heard)) * count
             top = votes.most_common(2)
             if top and (len(top) == 1 or top[0][1] > top[1][1]):
                 index, replacement = top[0][0]

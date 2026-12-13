@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { Button, SegmentedControl, Switch } from "glisse"
-import { Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Power, Sun, Waves } from "lucide-react"
+import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Plus, Power, Sun, Waves, X } from "lucide-react"
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import type { Preferences, Session } from "./engine"
 
@@ -49,6 +49,40 @@ function Row({icon, label, hint, children}: {
   return <div className="row">{icon}<div><strong>{label}</strong><p>{hint}</p></div>{children}</div>
 }
 
+function Vocabulary({session:s}: {session:Session}) {
+  const [draft, setDraft] = useState("")
+  const [saving, setSaving] = useState(false)
+  const words = s.settings.vocabulary
+  const disabled = saving || !!s.engine.mode
+  async function add() {
+    const combined = new Map<string, string>()
+    for (const word of [...words, ...draft.split(/[,\n]+/)]) {
+      const term = word.trim().replace(/\s+/g, " ")
+      if (term) combined.set(term.toLowerCase().replaceAll(" ", ""), term)
+    }
+    setSaving(true)
+    if (await s.save({vocabulary:[...combined.values()]})) setDraft("")
+    setSaving(false)
+  }
+  return <div className="group vocabulary">
+    <Row icon={<BookOpen/>} label="Personal vocabulary"
+      hint="Give names and technical terms priority when your lip movements match.">
+      <small>{words.length} / 256</small>
+    </Row>
+    <form onSubmit={event => { event.preventDefault(); void add() }}>
+      <input aria-label="Add personal vocabulary" value={draft} disabled={disabled}
+        placeholder="Add words separated by commas, e.g. GitHub, Figma"
+        maxLength={12544} spellCheck={false} onChange={e => setDraft(e.target.value)}/>
+      <Button type="submit" icon={<Plus size={16}/>} disabled={disabled || !draft.trim()}>Add</Button>
+    </form>
+    {words.length > 0 && <div className="terms">{words.map(word =>
+      <button key={word} disabled={disabled} title={"Remove " + word}
+        aria-label={"Remove " + word} onClick={() => s.save({vocabulary:words.filter(w => w !== word)})}>
+        {word}<X size={13}/>
+      </button>)}</div>}
+  </div>
+}
+
 export function Settings({session:s}: {session:Session}) {
   const busy = !!s.engine.mode
   return <div className="settings">
@@ -63,6 +97,8 @@ export function Settings({session:s}: {session:Session}) {
           onCheckedChange={whisper => s.save({whisper})}/>
       </Row>
     </div>
+    <h2>Vocabulary</h2>
+    <Vocabulary session={s}/>
     <h2>Camera</h2>
     <div className="group">
       <Row icon={<Camera/>} label="Video source" hint="Choose the camera index to use next time.">

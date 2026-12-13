@@ -127,6 +127,18 @@ main { background: var(--bg); display: flex; flex-direction: column; min-width: 
 .row strong { font-size: 15px; }
 .row p, .quit { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .row .lg-segmented { --lg-tab-width: 51px; }
+.vocabulary { padding-bottom: 18px; }
+.vocabulary small { font-size: 13px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.vocabulary form, .terms { display: flex; align-items: center; gap: 9px; }
+.vocabulary input { flex: 1; min-width: 0; padding: 9px 13px; border-radius: 12px; background: var(--wash);
+  color: var(--ink); border: 1px solid var(--line); outline: none; caret-color: var(--accent); }
+.vocabulary input:focus { border-color: var(--accent); }
+.vocabulary input::placeholder { color: var(--faint); }
+.terms { flex-wrap: wrap; gap: 6px; padding-top: 12px; }
+.terms button { background: var(--wash); border: 1px solid var(--line); padding: 4px 9px 4px 11px;
+  border-radius: 20px; font-size: 13px; overflow-wrap: anywhere; }
+.terms button svg { color: var(--muted); }
+.terms button:hover { border-color: var(--muted); }
 .select { position: relative; }
 .select svg { position: absolute; right: 10px; top: 11px; pointer-events: none; }
 select { appearance: none; border: 1px solid var(--line); padding: 7px 31px 7px 12px; border-radius: 10px; background: var(--surface); }

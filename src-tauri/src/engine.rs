@@ -60,7 +60,8 @@ impl Engine {
             return Err("No local test.mp4 found".into());
         }
         self.write(json!({"action":"start","mode":mode,"hwnd":hwnd,
-            "whisper":settings.whisper,"camera":settings.camera}))?;
+            "whisper":settings.whisper,"camera":settings.camera,
+            "vocabulary":settings.vocabulary}))?;
         self.mode = mode.into();
         self.generation += 1;
         Ok(())

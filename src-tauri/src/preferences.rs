@@ -10,6 +10,8 @@ pub struct Settings {
     pub camera: u8,
     pub theme: String,
     pub mirror: bool,
+    #[serde(default)]
+    pub vocabulary: Vec<String>,
 }
 
 fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -29,6 +31,7 @@ pub fn load(app: &AppHandle) -> Settings {
             camera: 0,
             theme: "dark".into(),
             mirror: true,
+            vocabulary: Vec::new(),
         });
     let requested = settings.shortcut.clone();
     settings.shortcut = [
@@ -46,6 +49,20 @@ pub fn load(app: &AppHandle) -> Settings {
 
 #[tauri::command]
 pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    if settings.vocabulary.len() > 256
+        || settings.vocabulary.iter().any(|word| {
+            !(2..=48).contains(&word.len())
+                || !word.starts_with(|c: char| c.is_ascii_alphabetic())
+                || word.split_whitespace().count() > 4
+                || !word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " '-".contains(c))
+        })
+    {
+        return Err(
+            "Use up to 256 English terms, each with 2–48 characters and up to four words.".into(),
+        );
+    }
     if settings.camera > 9 || !matches!(settings.theme.as_str(), "light" | "dark" | "system") {
         return Err("Invalid preferences.".into());
     }

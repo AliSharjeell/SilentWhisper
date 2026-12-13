@@ -8,6 +8,7 @@ export type Preferences = {
   camera: number
   theme: "light" | "dark" | "system"
   mirror: boolean
+  vocabulary: string[]
 }
 type Mode = "" | "test" | "live" | "replay"
 type Engine = {
@@ -44,7 +45,7 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark"
+    shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: []
   })
   const [engine, setEngine] = useState<Engine>({
     ready: false, mode: "", stopping: false, replay: false, failure: null
@@ -125,7 +126,8 @@ export function useEngine() {
       const result = await invoke<Preferences>("save", {settings: {...settings, ...patch}})
       setSettings(result)
       setNotice("")
-    } catch (error) { setNotice(String(error)) }
+      return true
+    } catch (error) { setNotice(String(error)); return false }
   }
   function toggle(replay = false) {
     const request = engine.mode ? invoke("stop") : invoke("test", {replay})

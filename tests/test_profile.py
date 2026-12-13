@@ -33,6 +33,13 @@ def test_more_specific_replacement_wins():
     assert profile.apply("come over that night") == "come over at nine"
 
 
+def test_adjacent_confusions_can_share_one_anchor():
+    profile = Profile()
+    profile.learn("we saw nick and pear", "we saw mick and claire")
+    assert profile.apply("then we saw nick and pear") == "then we saw mick and claire"
+    assert profile.apply("nick and pear") == "nick and pear"
+
+
 def test_numeric_and_contracted_forms_are_comparable():
     assert normalize("I'm 24.5") == normalize("I am twenty four point five")
     assert sentence("here i am") == "Here I am"

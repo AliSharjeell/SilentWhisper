@@ -20,6 +20,22 @@ class Example:
     intended: str
 
 
+def spans(source: list[str], target: list[str]):
+    """Treat nearby errors with just one shared word as a short phrase."""
+    edits = SequenceMatcher(None, source, target, autojunk=False).get_opcodes()
+    merged = []
+    for edit in edits:
+        kind, a, b, c, d = edit
+        if kind != "equal" and len(merged) >= 2:
+            _, start, _, begin, _ = merged[-2]
+            gap, left, right, _, _ = merged[-1]
+            if gap == "equal" and right - left == 1 and max(b - start, d - begin) <= 4:
+                merged[-2:] = [("replace", start, b, begin, d)]
+                continue
+        merged.append(edit)
+    return merged
+
+
 class Profile:
     def __init__(self):
         self.examples: Counter[Example] = Counter()
@@ -27,7 +43,7 @@ class Profile:
     def learn(self, raw: str, corrected: str) -> int:
         """Learn local substitutions anchored by matching words on either side."""
         source, target = normalize(raw), normalize(corrected)
-        edits = SequenceMatcher(None, source, target, autojunk=False).get_opcodes()
+        edits = spans(source, target)
         added = 0
         for i, (kind, a, b, c, d) in enumerate(edits):
             if kind == "equal" or b - a > 4 or d - c > 4:

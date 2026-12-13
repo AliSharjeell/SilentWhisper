@@ -17,10 +17,12 @@ def webcam(index: int, stop: Event):
         try:
             if not device.isOpened():
                 continue
-            device.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             device.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
             device.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
             device.set(cv2.CAP_PROP_FPS, 30)
+            # DirectShow can revert to 10 fps YUY2 on resolution changes.
+            # Negotiate MJPEG last so 720p stays at the requested 30 fps.
+            device.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             first = None
             while not stop.is_set():
                 ok, frame = device.read()

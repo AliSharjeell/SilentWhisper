@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -34,6 +35,8 @@ def main():
     stream.add_argument("--camera", type=int, default=0)
     stream.add_argument("--video", type=Path, help="Replay a video instead of the webcam")
     stream.add_argument("--raw", action="store_true", help="Greedy decoder only")
+    for command in (app, read, stream):
+        command.add_argument("--whisper", action="store_true", help="Use the trained whisper adapter")
     args = parser.parse_args()
     cv2.setNumThreads(1)
     if args.mode == "fit":
@@ -43,7 +46,7 @@ def main():
         english = None if args.raw else English()
         profile = Profile() if args.raw else Profile.load()
         start = perf_counter()
-        window = whole(clip(args.video))
+        window = replace(whole(clip(args.video)), whisper=args.whisper)
         prepared = perf_counter()
         prediction = window.recognize(reader, english)
         end = perf_counter()
@@ -78,13 +81,15 @@ def main():
                 Event(),
                 camera=args.camera,
                 video=args.video,
+                whisper=lambda: args.whisper,
             )
         except KeyboardInterrupt:
             pass
     else:
         from .desktop import show
 
-        show(args.threads, getattr(args, "camera", 0), getattr(args, "video", None))
+        show(args.threads, getattr(args, "camera", 0), getattr(args, "video", None),
+             getattr(args, "whisper", False))
 
 
 if __name__ == "__main__":

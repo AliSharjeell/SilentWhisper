@@ -1,0 +1,150 @@
+"""Revise only this session's text at a verified Windows edit caret."""
+
+import ctypes as ct
+import time
+from ctypes import wintypes as win
+from dataclasses import dataclass
+
+
+class UnsafeTarget(Exception):
+    """Stop writing and keep the transcript in the app."""
+
+
+@dataclass(frozen=True)
+class Caret:
+    left: str
+    right: str
+
+    def after(self, text):
+        return Caret((self.left + text)[-64:], self.right)
+
+
+def difference(old: str, new: str):
+    common = 0
+    for a, b in zip(old, new):
+        if a != b:
+            break
+        common += 1
+    return old[common:], new[common:]
+
+
+class Keyboard(ct.Structure):
+    _fields_ = [
+        ("key", win.WORD),
+        ("char", win.WORD),
+        ("flags", win.DWORD),
+        ("time", win.DWORD),
+        ("info", ct.c_size_t),
+    ]
+
+
+class Payload(ct.Union):
+    _fields_ = [
+        ("key", Keyboard),
+        ("mouse", ct.c_byte * (32 if ct.sizeof(ct.c_void_p) == 8 else 24)),
+    ]
+
+
+class Input(ct.Structure):
+    _fields_ = [("kind", win.DWORD), ("data", Payload)]
+
+
+def send(user, text):
+    # VK_BACK is used only on a range we selected and verified. No clipboard or Enter.
+    events = []
+    for char in text or "\b":
+        code = ord(char)
+        if text and not 32 <= code < 127:
+            raise UnsafeTarget("Only plain English text can be typed.")
+        for up in (0, 2):
+            key = Keyboard(0, code, 4 | up) if text else Keyboard(8, 0, up)
+            events.append(Input(1, Payload(key=key)))
+    batch = (Input * len(events))(*events)
+    if user.SendInput(len(events), batch, ct.sizeof(Input)) != len(events):
+        raise UnsafeTarget("Windows blocked typing in this app.")
+
+
+class Target:
+    """Create, update and release this object on one COM apartment thread."""
+
+    def __init__(self, hwnd: int):
+        import comtypes.client
+
+        self.user = ct.windll.user32
+        self.user.GetForegroundWindow.restype = win.HWND
+        self.hwnd = hwnd
+        self.ui = comtypes.client.GetModule("UIAutomationCore.dll")
+        self.client = comtypes.client.CreateObject(
+            self.ui.CUIAutomation, interface=self.ui.IUIAutomation
+        )
+        self.element = self.client.GetFocusedElement()
+        self._check()
+        if self.element.CurrentControlType not in (
+            self.ui.UIA_EditControlTypeId,
+            self.ui.UIA_DocumentControlTypeId,
+        ):
+            raise UnsafeTarget("Focus an editable text field before starting.")
+        self.origin = self._caret()[0]
+        self.written = ""
+
+    def _check(self):
+        if self.user.GetForegroundWindow() != self.hwnd:
+            raise UnsafeTarget("Typing stopped when the active window changed.")
+        focused = self.client.GetFocusedElement()
+        if not self.client.CompareElements(self.element, focused):
+            raise UnsafeTarget("Typing stopped when the focused field changed.")
+        if focused.CurrentIsPassword or not focused.CurrentIsEnabled:
+            raise UnsafeTarget("This field is protected.")
+
+    def _caret(self):
+        self._check()
+        pattern = self.element.GetCurrentPattern(self.ui.UIA_TextPatternId).QueryInterface(
+            self.ui.IUIAutomationTextPattern
+        )
+        selection = pattern.GetSelection()
+        if selection.Length != 1:
+            raise UnsafeTarget("Place a single caret in an editable field.")
+        caret = selection.GetElement(0)
+        if caret.CompareEndpoints(0, caret, 1) != 0:
+            raise UnsafeTarget("Clear the selection before dictating.")
+        if caret.GetAttributeValue(self.ui.UIA_IsReadOnlyAttributeId) == True:
+            raise UnsafeTarget("This field is read-only.")
+        left, right = caret.Clone(), caret.Clone()
+        left.MoveEndpointByUnit(0, 0, -64)
+        right.MoveEndpointByUnit(1, 0, 64)
+        return Caret(left.GetText(-1)[-64:], right.GetText(-1)[:64]), caret
+
+    def update(self, text: str):
+        text = " ".join(text.split())
+        if text == self.written:
+            return
+        # A stop shortcut can still be down when the last window is decoded.
+        for _ in range(80):
+            if not any(self.user.GetAsyncKeyState(key) & 0x8000 for key in (16, 17, 18, 91, 92)):
+                break
+            time.sleep(0.01)
+        else:
+            raise UnsafeTarget("Release modifier keys to type.")
+        snapshot, caret = self._caret()
+        if snapshot != self.origin.after(self.written):
+            raise UnsafeTarget("Typing stopped because the text or caret changed.")
+        remove, insert = difference(self.written, text)
+        if remove:
+            caret.MoveEndpointByUnit(0, 0, -len(remove))
+            if caret.GetText(-1) != remove:
+                raise UnsafeTarget("Could not verify the previous draft.")
+            self._check()
+            caret.Select()
+        self._check()
+        send(self.user, insert)
+        self.written = text
+        # Don't assume an editor accepted synthetic input. A mismatch is terminal.
+        for _ in range(12):
+            time.sleep(0.015)
+            try:
+                observed, _ = self._caret()
+                if observed == self.origin.after(text):
+                    return
+            except UnsafeTarget:
+                self._check()
+        raise UnsafeTarget("This editor changed the draft. Copy the transcript from the app.")

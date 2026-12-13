@@ -1,0 +1,61 @@
+use serde::{Deserialize, Serialize};
+use std::{fs, path::PathBuf, sync::Mutex};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Settings {
+    pub shortcut: String,
+    pub whisper: bool,
+    pub camera: u8,
+    pub theme: String,
+    pub mirror: bool,
+}
+
+fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("settings.json"))
+}
+
+pub fn load(app: &AppHandle) -> Settings {
+    let mut settings: Settings = path(app).ok()
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|v| serde_json::from_slice(&v).ok())
+        .unwrap_or(Settings {
+            shortcut: "Ctrl+Space".into(), whisper: false, camera: 0, theme: "dark".into(), mirror: true,
+        });
+    settings.shortcut = [settings.shortcut.as_str(), "Ctrl+Space", "Ctrl+Shift+Space", "Alt+Shift+Space"]
+        .into_iter().find(|s| !s.is_empty() && app.global_shortcut().register(*s).is_ok())
+        .unwrap_or_default().to_string();
+    settings
+}
+
+#[tauri::command]
+pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    if settings.camera > 9 || !matches!(settings.theme.as_str(), "light"|"dark"|"system") {
+        return Err("Invalid preferences.".into());
+    }
+    let prefs = app.state::<Mutex<Settings>>();
+    let mut previous = prefs.lock().unwrap();
+    let changed = settings.shortcut != previous.shortcut;
+    let file = path(&app)?;
+    if changed {
+        let key: Shortcut = settings.shortcut.parse().map_err(|_| "Choose another shortcut.")?;
+        if key.mods.is_empty() {
+            return Err("Include Ctrl, Shift or Alt.".into());
+        }
+        app.global_shortcut().register(key).map_err(|_| "That shortcut is already in use.")?;
+    }
+    if let Err(error) = fs::write(file, serde_json::to_vec(&settings).unwrap()) {
+        if changed {
+            let _ = app.global_shortcut().unregister(settings.shortcut.as_str());
+        }
+        return Err(error.to_string());
+    }
+    if changed && !previous.shortcut.is_empty() {
+        let _ = app.global_shortcut().unregister(previous.shortcut.as_str());
+    }
+    *previous = settings.clone();
+    Ok(settings)
+}

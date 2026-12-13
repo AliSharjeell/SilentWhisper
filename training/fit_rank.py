@@ -56,6 +56,8 @@ def fit(samples, reg=0.002, softness=2.5):
     # One training item per clip. Penalize a path by the number of word edits
     # above its best attainable decode, avoiding arbitrary tie breaking.
     useful = [(x, e) for x, e in samples if len(e) > 1 and e.max() > e.min()]
+    if not useful:
+        raise ValueError("No competing paths with different error counts")
     width = max(len(e) for _, e in useful)
     dim = useful[0][0].shape[1]
     x = np.zeros((len(useful), width, dim))

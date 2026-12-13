@@ -32,6 +32,8 @@ def cost(rows, weights):
 
 def run(folder: Path, output: Path):
     train, dev = examples(folder)
+    if not train or not dev:
+        raise ValueError("Collect both train and dev fusion scores first")
     print("Fusion training examples", len(train), "validation", len(dev))
     names = (*FEATURES, "neural")
     models = {}

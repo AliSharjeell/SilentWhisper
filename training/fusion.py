@@ -12,6 +12,7 @@ from lipreader.ranking import FEATURES
 from .choices import TABLES
 from .fetch import DATA
 
+SEED = Path(__file__).with_name("seed-shortlist.json")
 
 def collect(folder: Path, weights: Path, out: Path, split: str):
     params = json.loads(weights.read_text())
@@ -64,7 +65,7 @@ def collect(folder: Path, weights: Path, out: Path, split: str):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", type=Path, default=DATA / "rank.json")
+    parser.add_argument("--weights", type=Path, default=SEED)
     parser.add_argument("--split", choices=("train", "dev"), default="train")
     parser.add_argument("--out", type=Path, default=DATA / "fusion")
     args = parser.parse_args()

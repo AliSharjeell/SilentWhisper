@@ -57,7 +57,8 @@ def fit(samples, reg=0.002, softness=2.5):
     # above its best attainable decode, avoiding arbitrary tie breaking.
     useful = [(x, e) for x, e in samples if len(e) > 1 and e.max() > e.min()]
     width = max(len(e) for _, e in useful)
-    x = np.zeros((len(useful), width, len(FEATURES)))
+    dim = useful[0][0].shape[1]
+    x = np.zeros((len(useful), width, dim))
     delta = np.zeros(x.shape[:2])
     mask = np.full(x.shape[:2], -np.inf)
     for i, (rows, edits) in enumerate(useful):
@@ -65,8 +66,10 @@ def fit(samples, reg=0.002, softness=2.5):
         delta[i, : len(edits)] = edits - edits.min()
         mask[i, : len(edits)] = 0
     print("Clips with differing errors", len(useful), flush=True)
-    initial = np.zeros(len(FEATURES))
+    initial = np.zeros(dim)
     initial[0] = 1
+    if dim > len(FEATURES):
+        initial[-1] = 0.25
 
     def loss(weights):
         scores = np.einsum("ijk,k->ij", x, weights) + mask
@@ -78,6 +81,8 @@ def fit(samples, reg=0.002, softness=2.5):
         return value, grad
 
     bounds = [(0.25, 4)] + [(-3, 3)] * (len(initial) - 1)
+    if dim > len(FEATURES):
+        bounds[-1] = (0.0, 1.0)
     result = minimize(loss, initial, jac=True, bounds=bounds, method="L-BFGS-B")
     if not result.success or not np.isfinite(result.x).all():
         raise ValueError(result.message)

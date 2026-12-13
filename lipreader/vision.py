@@ -60,7 +60,8 @@ class Tracker:
         x, y = self.eye_vector
         # The Auto-AVSR mean face has about 54 pixels between the eyes.
         rotation = np.array([[x, y], [-y, x]]) * (54.3 / (x * x + y * y))
-        transform = np.column_stack((rotation, SIDE / 2 - rotation @ center))
+        # Leave a little more context above the lips. Validated on calibration clips.
+        transform = np.column_stack((rotation, [SIDE / 2, SIDE / 2 + 4] - rotation @ center))
         patch = cv2.warpAffine(frame, transform, (SIDE, SIDE))
         gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
         # Ratios are independent of the distance to the camera.

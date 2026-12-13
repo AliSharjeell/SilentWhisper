@@ -57,15 +57,12 @@ def _dispatch(user, events):
         raise UnsafeTarget("Windows blocked typing in this app.")
 
 
-def backspace(user, count: int):
+def _backspace_events(count: int):
     # VK_BACK is used only on a range we verified immediately before deleting. No clipboard or Enter.
-    events = [Input(1, Payload(key=Keyboard(8, 0, up))) for _ in range(count) for up in (0, 2)]
-    _dispatch(user, events)
+    return [Input(1, Payload(key=Keyboard(8, 0, up))) for _ in range(count) for up in (0, 2)]
 
 
-def send(user, text):
-    if not text:
-        return
+def _text_events(text: str):
     events = []
     for char in text:
         code = ord(char)
@@ -73,7 +70,20 @@ def send(user, text):
             raise UnsafeTarget("Only plain English text can be typed.")
         for up in (0, 2):
             events.append(Input(1, Payload(key=Keyboard(0, code, 4 | up))))
-    _dispatch(user, events)
+    return events
+
+
+def backspace(user, count: int):
+    _dispatch(user, _backspace_events(count))
+
+
+def send(user, text):
+    if text:
+        _dispatch(user, _text_events(text))
+
+
+def _normalize(text: str) -> str:
+    return text.replace("\u00a0", " ").replace("\u2019", "'")
 
 
 class Target:
@@ -115,6 +125,7 @@ class Target:
         if not self.edit and self.element.CurrentControlType not in allowed:
             raise UnsafeTarget("Focus an editable text field before starting.")
         self.origin = self._caret()[0]
+        self.initial_origin = self.origin
         self.written = ""
 
     def _check(self):
@@ -174,8 +185,8 @@ class Target:
             left.MoveEndpointByRange(0, document, 0)
         if right.CompareEndpoints(1, document, 1) > 0:
             right.MoveEndpointByRange(1, document, 1)
-        left_text = left.GetText(-1)[-64:]
-        right_text = right.GetText(-1)[:64]
+        left_text = _normalize(left.GetText(-1))[-64:]
+        right_text = _normalize(right.GetText(-1))[:64]
         if not right_text.strip("\r\n"):
             right_text = ""
         return Caret(left_text, right_text), caret
@@ -202,6 +213,7 @@ class Target:
         snapshot, caret = self._caret()
         if snapshot != self.origin.after(self.written):
             raise UnsafeTarget("Typing stopped because the text or caret changed.")
+        was_empty = not self.written
         remove, insert = difference(self.written, text)
         if self.edit:
             self._check()
@@ -210,20 +222,30 @@ class Target:
             self._message(0xC2, 1, ct.c_wchar_p(insert))  # EM_REPLACESEL
         elif remove:
             caret.MoveEndpointByUnit(0, 0, -len(remove))
-            if caret.GetText(-1) != remove:
+            if _normalize(caret.GetText(-1)) != remove:
                 raise UnsafeTarget("Could not verify the previous draft.")
-            self._check()
-            backspace(self.user, len(remove))
         if not self.edit:
+            events = (_backspace_events(len(remove)) if remove else []) + _text_events(insert)
             self._check()
-            send(self.user, insert)
+            _dispatch(self.user, events)
         self.written = text
         # Don't assume an editor accepted synthetic input. A mismatch is terminal.
-        for _ in range(12):
-            time.sleep(0.015)
+        for _ in range(30):
+            time.sleep(0.02)
             try:
                 observed, _ = self._caret()
                 if observed == self.origin.after(text):
+                    return
+                # Rich-text fields (e.g. ProseMirror) drop CSS/DOM placeholder text on first input.
+                if (
+                    was_empty
+                    and self.origin != Caret("", "")
+                    and observed == Caret("", "").after(text)
+                ):
+                    self.origin = Caret("", "")
+                    return
+                if not text and observed == self.initial_origin:
+                    self.origin = self.initial_origin
                     return
             except UnsafeTarget:
                 self._check()

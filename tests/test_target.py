@@ -8,7 +8,7 @@ from ctypes import wintypes as win
 
 import pytest
 
-from lipreader.target import Caret, Target, UnsafeTarget, difference
+from lipreader.target import Caret, Target, UnsafeTarget, _normalize, difference
 
 
 def test_revision_preserves_existing_prefix_and_right_context():
@@ -16,6 +16,7 @@ def test_revision_preserves_existing_prefix_and_right_context():
     assert difference("Go", "Go now") == ("", " now")
     assert difference("Done", "Done") == ("", "")
     assert Caret("a" * 64, "Z").after("Abc") == Caret("a" * 61 + "Abc", "Z")
+    assert _normalize("What\u2019s\u00a0up") == "What's up"
 
 
 @pytest.mark.skipif(

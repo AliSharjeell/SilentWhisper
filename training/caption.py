@@ -6,8 +6,10 @@ process consumes a separate file of timestamps plus grayscale mouth crops.
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 
+import numpy as np
 from faster_whisper import WhisperModel
 
 
@@ -17,8 +19,12 @@ def main():
     parser.add_argument("--labeler", type=Path, default=Path(".local/labeler"))
     args = parser.parse_args()
     model = WhisperModel(str(args.labeler), device="cpu", compute_type="int8", cpu_threads=4)
+    mono = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(args.source), "-vn", "-ar", "16000",
+        "-ac", "1", "-f", "f32le", "-",
+    ])
     segments, _ = model.transcribe(
-        str(args.source), language="en", word_timestamps=True,
+        np.frombuffer(mono, np.float32), language="en", word_timestamps=True,
         condition_on_previous_text=False, temperature=0, beam_size=3,
     )
     with args.source.with_suffix(".jsonl").open("w", encoding="utf-8") as output:

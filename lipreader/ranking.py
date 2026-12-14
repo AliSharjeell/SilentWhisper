@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from .beam import candidates
+from .lattice import expand_lattice
 from .terms import Terms
 from .vocabulary import Vocabulary
 
@@ -84,11 +85,22 @@ def features(vocab: Vocabulary, choices: list[tuple[str, float]], frames: int):
     return np.array(rows, dtype=np.float64).reshape(-1, len(FEATURES))
 
 
-def alternatives(logp, tokens, width=48):
-    options = candidates(logp, tokens, width=width)
+def alternatives(
+    logp,
+    tokens,
+    width: int = 48,
+    *,
+    vocab: Vocabulary | None = None,
+    lm_weight: float = 0.0,
+    lattice: bool = False,
+):
+    options = candidates(logp, tokens, width=width, vocab=vocab, lm_weight=lm_weight)
     if not options:
         return []
-    return [(text, score) for text, score in options if score >= options[0][1] - 6]
+    pruned = [(text, score) for text, score in options if score >= options[0][1] - 6]
+    if lattice and len(pruned) >= 2:
+        pruned = expand_lattice(pruned)
+    return pruned
 
 
 class Ranker:
@@ -96,6 +108,12 @@ class Ranker:
         config = json.loads(path.read_text(encoding="utf-8"))
         self.shortlist = np.array([config["shortlist"][name] for name in FEATURES])
         self.final = np.array([config["final"][name] for name in (*FEATURES, "neural")])
+        meta = config.get("decoder", {})
+        self.beam_lm_draft = float(meta.get("beam_lm_draft", 0.0))
+        self.beam_lm_final = float(meta.get("beam_lm_final", 0.0))
+        self.use_lattice = bool(meta.get("lattice", False))
+        self.finalists = int(meta.get("finalists", 8))
+        self.word_bonus = float(meta.get("word_bonus", 4.0))
         self.vocab = Vocabulary()
         self.terms = Terms()
 
@@ -107,15 +125,23 @@ class Ranker:
         rows = features(self.vocab, choices, frames)
         bonuses = np.array([self.terms.bonus(t) for t, _ in choices])
         priority = rows @ self.shortlist + bonuses
-        ids = np.argsort(-priority, kind="stable")[:8]
+        ids = np.argsort(-priority, kind="stable")[: self.finalists]
         ids = ids[priority[ids] >= priority.max() - 5]
         texts = [choices[i][0] for i in ids]
         if scorer is None or len(texts) == 1 or max(map(len, texts)) > 160:
             return texts[0]
-        language = scorer(texts) + 4 * rows[ids, 1]
+        language = scorer(texts) + self.word_bonus * rows[ids, 1]
         combined = rows[ids] @ self.final[:-1] + self.final[-1] * language + bonuses[ids]
         return texts[int(combined.argmax())]
 
     def read(self, logp, tokens, scorer=None):
-        choices = alternatives(logp, tokens, width=48 if scorer else 12)
+        is_final = scorer is not None
+        choices = alternatives(
+            logp,
+            tokens,
+            width=48 if is_final else 16,
+            vocab=self.vocab,
+            lm_weight=self.beam_lm_final if is_final else self.beam_lm_draft,
+            lattice=is_final and self.use_lattice,
+        )
         return self.choose(choices, len(logp), scorer)

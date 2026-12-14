@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { useEngine } from "./engine"
 import { Settings, Keys, Recorder, Theme } from "./Settings"
+import { Onboarding } from "./Onboarding"
 import { Studio } from "./Studio"
 import { Notch } from "./Notch"
 import "./style.css"
@@ -46,9 +47,11 @@ function App() {
         </div>
         <div className="model"><div className="chip"><Cpu size={18}/>
           <i className={"dot" + (e.ready && e.loaded && !e.loading ? "" : " idle")}/></div>
-          <div><strong>{e.failure ? "Model offline" : !e.ready || e.loading ? "Loading model…" :
+          <div><strong>{e.failure ? "Model offline" : e.onboarding ? "Setup required" :
+            !e.ready || e.loading ? "Loading model…" :
             e.loaded ? "Model ready" : "Model sleeping"}</strong>
-            <small>{e.ready && !e.loaded && !e.loading ? "Wakes on shortcut" : "On this device"}</small></div>
+            <small>{e.onboarding ? "Pull from HuggingFace" :
+              e.ready && !e.loaded && !e.loading ? "Wakes on shortcut" : "On this device"}</small></div>
         </div>
         <Theme session={s}/>
       </div>
@@ -72,7 +75,7 @@ function App() {
         {alert && <div className="notice"><CircleAlert size={17}/>{alert}
           {!e.failure && <button className="icon" aria-label="Dismiss" onClick={() => s.setNotice("")}><X size={14}/></button>}
         </div>}
-        {page === 1 ? <Settings session={s}/> : <Studio session={s}/>}
+        {e.onboarding ? <Onboarding session={s}/> : page === 1 ? <Settings session={s}/> : <Studio session={s}/>}
       </div>
     </main>
   </div>

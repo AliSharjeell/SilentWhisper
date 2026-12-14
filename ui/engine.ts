@@ -16,6 +16,15 @@ type Engine = {
   ready: boolean
   loaded: boolean
   loading: boolean
+  onboarding: boolean
+  needsPython: boolean
+  downloading: boolean
+  downloadFile: string
+  downloadPct: number
+  downloadDone: number
+  downloadTotal: number
+  onboardingError: string | null
+  repo: string
   mode: Mode
   stopping: boolean
   replay: boolean
@@ -30,6 +39,9 @@ export type Frame = {
 }
 export type Update = Frame |
   { type: "ready", replay: boolean, loaded?: boolean } |
+  { type: "onboarding", needsPython?: boolean, missingBytes?: number, repo?: string } |
+  { type: "download", file: string, done: number, total: number, pct: number } |
+  { type: "onboarding_error", message: string } |
   { type: "started", mode: Mode, shortcut: string } |
   { type: "caption", text: string, final: boolean, ms: number } |
   { type: "done", text: string, canLearn: boolean } |
@@ -51,7 +63,10 @@ export function useEngine() {
     shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5
   })
   const [engine, setEngine] = useState<Engine>({
-    ready: false, loaded: false, loading: false, mode: "", stopping: false, replay: false, failure: null
+    ready: false, loaded: false, loading: false, onboarding: false, needsPython: false,
+    downloading: false, downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
+    onboardingError: null, repo: "alisharjeell/silent-whisper-v1",
+    mode: "", stopping: false, replay: false, failure: null
   })
   const [notice, setNotice] = useState("")
   const [frame, setFrame] = useState<Frame>()
@@ -65,8 +80,43 @@ export function useEngine() {
 
   useEvents(event => {
     switch(event.type) {
+      case "onboarding":
+        setEngine(s => ({
+          ...s,
+          onboarding: true,
+          needsPython: !!event.needsPython,
+          downloading: false,
+          downloadTotal: event.missingBytes ?? s.downloadTotal,
+          repo: event.repo ?? s.repo,
+          onboardingError: null
+        }))
+        break
+      case "download":
+        setEngine(s => ({
+          ...s,
+          onboarding: true,
+          downloading: true,
+          onboardingError: null,
+          downloadFile: event.file,
+          downloadDone: event.done,
+          downloadTotal: event.total || s.downloadTotal,
+          downloadPct: event.pct
+        }))
+        break
+      case "onboarding_error":
+        setEngine(s => ({...s, onboarding: true, downloading: false, onboardingError: event.message}))
+        break
       case "ready":
-        setEngine(s => ({...s, ready: true, loaded: event.loaded ?? true, loading: false, replay: event.replay}))
+        setEngine(s => ({
+          ...s,
+          ready: true,
+          onboarding: false,
+          downloading: false,
+          onboardingError: null,
+          loaded: event.loaded ?? true,
+          loading: false,
+          replay: event.replay
+        }))
         break
       case "loading":
         setEngine(s => ({...s, loading: true}))
@@ -145,8 +195,14 @@ export function useEngine() {
   function correct() {
     invoke("correct", {text}).catch(error => setNotice(String(error)))
   }
+  function installModels() {
+    setEngine(s => ({...s, downloading: true, onboardingError: null}))
+    invoke("install_models").catch(error =>
+      setEngine(s => ({...s, downloading: false, onboardingError: String(error)}))
+    )
+  }
   return {settings, engine, notice, frame, text, since, draft, latency, writing,
-    toggle, setText, setNotice, save, correct, example, learned}
+    toggle, setText, setNotice, save, correct, installModels, example, learned}
 }
 
 export type Session = ReturnType<typeof useEngine>

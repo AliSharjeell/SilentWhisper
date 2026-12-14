@@ -19,7 +19,7 @@ from .fetch import DATA
 TABLES = DATA / "choices"
 
 
-def make(folder: Path, output: Path):
+def make(folder: Path, output: Path, *, lm_weight: float = 0.0, lattice: bool = False):
     output.mkdir(exist_ok=True, parents=True)
     tokens = json.loads((MODELS / "tokens.json").read_text(encoding="utf-8"))
     vocab = Vocabulary()
@@ -35,7 +35,13 @@ def make(folder: Path, output: Path):
                 continue
             reference = normalize(str(data["label"]))
             logp = restore(data, len(tokens))
-        options = alternatives(logp, tokens)
+        options = alternatives(
+            logp,
+            tokens,
+            vocab=vocab if lm_weight > 0 else None,
+            lm_weight=lm_weight,
+            lattice=lattice,
+        )
         inputs = features(vocab, options, len(logp))
         costs = [errors(reference, normalize(t)) for t, _ in options]
         temp = dest.with_suffix(".part")
@@ -62,5 +68,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=DATA / "ctc")
     parser.add_argument("--output", type=Path, default=TABLES)
+    parser.add_argument("--lm-weight", type=float, default=0.12)
+    parser.add_argument("--lattice", action="store_true")
     args = parser.parse_args()
-    make(args.folder, args.output)
+    make(args.folder, args.output, lm_weight=args.lm_weight, lattice=args.lattice)

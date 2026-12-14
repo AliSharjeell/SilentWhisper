@@ -15,14 +15,22 @@ from .fetch import DATA
 SEED = Path(__file__).with_name("seed-shortlist.json")
 
 
-def collect(folder: Path, weights: Path, out: Path, split: str):
+def collect(
+    folder: Path,
+    weights: Path,
+    out: Path,
+    split: str,
+    *,
+    finalists: int = 12,
+    stride: int = 4,
+):
     params = json.loads(weights.read_text())
     theta = np.array([params[name] for name in FEATURES])
-    english = English(threads=3)
+    english = English(threads=4)
     out.mkdir(exist_ok=True, parents=True)
     saved = 0
     for source in sorted(folder.glob("*.npz")):
-        if split == "train" and int(source.stem[:8], 16) % 4:
+        if split == "train" and int(source.stem[:8], 16) % stride:
             continue
         dest = out / source.name
         if dest.exists():
@@ -34,7 +42,7 @@ def collect(folder: Path, weights: Path, out: Path, split: str):
             if len(inputs) == 0:
                 continue
             scores = inputs @ theta
-            ids = np.argsort(-scores, kind="stable")[:8]
+            ids = np.argsort(-scores, kind="stable")[:finalists]
             ids = ids[scores[ids] >= scores.max() - 5]
             rows = inputs[ids]
             words = int(data["words"])
@@ -66,8 +74,18 @@ def collect(folder: Path, weights: Path, out: Path, split: str):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder", type=Path, default=TABLES)
     parser.add_argument("--weights", type=Path, default=SEED)
     parser.add_argument("--split", choices=("train", "dev"), default="train")
     parser.add_argument("--out", type=Path, default=DATA / "fusion")
+    parser.add_argument("--finalists", type=int, default=12)
+    parser.add_argument("--stride", type=int, default=4)
     args = parser.parse_args()
-    collect(TABLES, args.weights, args.out, args.split)
+    collect(
+        args.folder,
+        args.weights,
+        args.out,
+        args.split,
+        finalists=args.finalists,
+        stride=args.stride,
+    )

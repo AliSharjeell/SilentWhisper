@@ -29,9 +29,11 @@ def examples(split):
             yield source, data
 
 
-def measure(weights: Path, split: str):
+def measure(weights: Path, split: str, *, prior_weights: Path | None = None):
     tokens = json.loads((MODELS / "tokens.json").read_text(encoding="utf-8"))
+    legacy = English(legacy=True)
     english = English()
+    prior_ranker = Ranker(prior_weights) if prior_weights else None
     ranker = Ranker(weights)
     results = []
     times = []
@@ -39,7 +41,10 @@ def measure(weights: Path, split: str):
         logp = restore(data, len(tokens))
         raw = greedy(logp, tokens)
         start = perf_counter()
-        previous = (english.choose(candidates(logp, tokens)) or raw) if raw else ""
+        if prior_ranker:
+            previous = (prior_ranker.read(logp, tokens, legacy.scores) or raw) if raw else ""
+        else:
+            previous = (legacy.choose(candidates(logp, tokens)) or raw) if raw else ""
         middle = perf_counter()
         draft = (ranker.read(logp, tokens) or raw) if raw else ""
         final_start = perf_counter()
@@ -93,6 +98,7 @@ def measure(weights: Path, split: str):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--weights", type=Path, default=WEIGHTS)
+    parser.add_argument("--prior-weights", type=Path, default=None)
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
     args = parser.parse_args()
-    measure(args.weights, args.split)
+    measure(args.weights, args.split, prior_weights=args.prior_weights)

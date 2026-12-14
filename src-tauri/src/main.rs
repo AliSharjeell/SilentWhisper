@@ -121,6 +121,11 @@ fn toggle(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn install_models(app: AppHandle) -> Result<(), String> {
+    engine::begin_install(app)
+}
+
+#[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
 }
@@ -176,6 +181,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             preferences::save,
+            install_models,
             correct,
             test,
             stop,

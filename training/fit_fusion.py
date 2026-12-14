@@ -40,8 +40,8 @@ def run(folder: Path, output: Path):
     for reg in (0.002, 0.01, 0.05, 0.1, 0.2, 0.5):
         params = fit(train, reg=reg)
         models[f"learned-{reg}"] = params
-    for coefficient in (0.18, 0.25, 0.35, 0.5):
-        for bonus in (2, 4, 6, 8):
+    for coefficient in (0.18, 0.22, 0.25, 0.30, 0.35, 0.5):
+        for bonus in (2.0, 2.5, 3.0, 4.0, 6.0, 8.0):
             params = np.zeros(len(names))
             params[0] = 1
             params[1] = (bonus - 4) * coefficient

@@ -1,30 +1,76 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="Kespora Silent Whisper logo" width="96" />
+<a href="https://kespora.co">
+  <img src="docs/logo.png" alt="Kespora Silent Whisper logo" width="92" />
+</a>
 
 # Kespora Silent Whisper
 
-**Speak silently into your webcam and watch words stream straight into any text box — 100% locally, with zero microphone and zero cloud.**
+### Speak silently. *Type anywhere.*
 
-Silent Whisper turns your laptop webcam into a private, real-time English dictation tool. Mouth words silently in a noisy café, a quiet library, a shared office, or outdoors: a floating macOS-style notch appears at the top of your screen, reads your lips on CPU, and streams the text directly into whatever app you have focused.
+**Turn your laptop webcam into a private, real-time English dictation engine — zero microphone, zero cloud, 100% local on CPU.**
+
+<p>
+  <a href="https://kespora.co">
+    <img src="https://img.shields.io/badge/Website-kespora.co-1955E9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website — kespora.co" />
+  </a>
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Windows_v1.0.0-0F172A?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Windows v1.0.0" />
+  </a>
+  <a href="https://huggingface.co/alisharjeell/silent-whisper-v1">
+    <img src="https://img.shields.io/badge/HuggingFace-silent--whisper--v1-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="HuggingFace Model Hub" />
+  </a>
+  <a href="https://github.com/AliSharjeell/SilentWhisper">
+    <img src="https://img.shields.io/github/stars/AliSharjeell/SilentWhisper?style=for-the-badge&logo=github&color=1955E9&labelColor=0F172A" alt="GitHub Stars" />
+  </a>
+</p>
+
+<p>
+  <a href="https://kespora.co"><b>kespora.co</b></a> &nbsp;·&nbsp;
+  <a href="https://huggingface.co/alisharjeell/silent-whisper-v1"><b>HuggingFace Models</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer</b></a> &nbsp;·&nbsp;
+  <a href="#how-it-works"><b>How It Works</b></a> &nbsp;·&nbsp;
+  <a href="#architecture"><b>Architecture</b></a>
+</p>
 
 <br />
 
-<img src="docs/demo.gif" alt="Silent Whisper demo showing the floating MacBook-style notch streaming words live while reading lips from a muted webcam" width="840" />
+<a href="https://kespora.co/#demo">
+  <img src="docs/demo.gif" alt="Kespora Silent Whisper live desktop app UI showing translucent sidebar, floating top notch, real-time lip tracking, and streaming dictation across Light and Dark modes" width="860" />
+</a>
+
+<sub>Live app UI & dictation preview from <a href="https://kespora.co"><b>kespora.co</b></a> — translucent sidebar, floating top notch, live lip tracking, streaming transcript, and Light / Dark themes.</sub>
 
 </div>
 
 ---
 
-## Highlights
+## How It Works
 
-- **Stream into any app** — Focus a message box, doc, coding agent, game chat, or browser editor, press your global shortcut, and watch live words appear in place.
-- **Floating top notch** — A minimal, non-focus-stealing notch animates down from the top of your screen so you can see live drafts without leaving your window.
-- **100% local & private** — Runs entirely on your CPU with ONNX Runtime (~560M total parameters: Auto-AVSR + SmolLM2-360M INT8). No microphone, no cloud API, no video saved.
-- **Fast live drafts + context-aware LLM polish** — Live drafts run in-beam language fusion + a 131K-word ranker (~3.4 ms overhead), while pauses expand a word-level lattice and rescore 12 finalists with **SmolLM2-360M** using **rolling multi-sentence context**.
-- **Built for developers, gamers & everyday speech** — Ships with expanded **coding-agent** (`GitHub`, `TypeScript`, `pytest`, `refactor`, `worktree`, `subagent`) and **gaming** (`Valorant`, `flashbang`, `cooldown`, `respawn`, `clutch`) vocabulary plus a custom **Personal vocabulary** list in Settings.
-- **One-click onboarding** — The lightweight Windows `.exe` installer sets up the app, and first-launch onboarding pulls verified models directly from [HuggingFace (`alisharjeell/silent-whisper-v1`)](https://huggingface.co/alisharjeell/silent-whisper-v1).
-- **Modern Windows desktop app** — Built with Tauri, transparent native Windows acrylic sidebar, custom shortcut recorder, idle camera/model sleep timer, Light / Dark Zinc / System themes, and experimental **Whisper mode**.
+**From lips to text.** Mouth words silently in a noisy café, a quiet library, a shared office, or outdoors — a floating macOS-style notch drops down at the top of your screen, reads your lips locally on CPU, and types directly into whatever app you have focused.
+
+<div align="center">
+  <a href="https://kespora.co/#how-it-works">
+    <img src="docs/walkthrough.gif" alt="Silent Whisper 3-step walkthrough: press Ctrl + Space, mouth your words, and watch live text flow into any focused app" width="860" />
+  </a>
+</div>
+
+| Step | Action | What Happens |
+| :---: | --- | --- |
+| **01** | **Press `Ctrl + Space`** | Click into any text field (chat, email, docs, coding agent, terminal) and press your global shortcut. The non-focus-stealing notch drops down from the top of your screen. |
+| **02** | **Mouth your words** | Face your webcam and form English words silently at a natural pace. MediaPipe tracks your lips and Auto-AVSR + our 131K-word in-beam decoder stream live drafts locally (~3.4 ms rerank). |
+| **03** | **Watch words appear** | Text flows directly into your focused window. Brief pauses rescore a word-level lattice with **SmolLM2-360M INT8** using rolling multi-sentence context; press the shortcut again to finish. |
+
+---
+
+## Your Words, Your Way
+
+| | |
+| --- | --- |
+| **Private by default** | Video stays on your PC and is never saved. Silent Whisper never opens your microphone, and after the one-time SHA-256 verified model pull from [HuggingFace](https://huggingface.co/alisharjeell/silent-whisper-v1), everything runs **100% offline on CPU** (~560M total params). |
+| **Works where you type** | Reply to messages, draft emails, write notes, or prompt a coding agent — words stream straight into any focused Windows text box via native UI Automation while the floating notch stays out of your way. |
+| **Personal vocabulary** | Ships with an expanded **131,290-word** lexicon covering everyday speech, **coding-agent terms** (`GitHub`, `TypeScript`, `pytest`, `refactor`, `worktree`, `subagent`), and **gaming callouts** (`Valorant`, `flashbang`, `cooldown`, `respawn`, `clutch`) — plus your own custom words in Settings. |
+| **Modern Windows desktop app** | Built with Tauri + native Windows acrylic translucent sidebar, custom shortcut recorder, idle camera/model sleep timer, Light / Dark Zinc / System themes, and experimental **Whisper mode**. |
 
 ---
 
@@ -240,9 +286,10 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
 ## Credits
 
+- **Website & Interactive Demo:** [kespora.co](https://kespora.co)
 - **Model Hub:** [alisharjeell/silent-whisper-v1](https://huggingface.co/alisharjeell/silent-whisper-v1) on HuggingFace.
 - **Visual Speech Model:** [Auto-AVSR](https://github.com/mpc001/auto_avsr) (Ma et al.) via [eschmechel's INT8 ONNX export](https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx) (research / non-commercial weights).
 - **Face Landmarks:** [MediaPipe Face Mesh](https://github.com/google-ai-edge/mediapipe).
 - **Language Rescoring:** [SmolLM2-360M](https://huggingface.co/onnx-community/SmolLM2-360M-ONNX), [CMUdict](https://github.com/cmusphinx/cmudict), and [Claire Dialogue English 0.1](https://huggingface.co/datasets/OpenLLM-France/Claire-Dialogue-English-0.1).
 - **Desktop & Runtime:** [Tauri](https://tauri.app/), [Glisse](https://github.com/0kzh/glisse), and [ONNX Runtime](https://onnxruntime.ai/).
-- **Demo Video Excerpt:** [Wikitongues — Liam speaking English](https://www.youtube.com/watch?v=X1me0E0OGqU) (CC BY-SA).
+- **Demo Video Excerpts:** [Wikitongues — James speaking West Riding Yorkshire English](https://commons.wikimedia.org/wiki/File:James_speaking_West_Riding_Yorkshire_English.webm) (CC0 1.0) & [Wikitongues — Sam speaking English](https://commons.wikimedia.org/wiki/File:WIKITONGUES-_Sam_speaking_English.webm) (CC BY-SA 4.0).

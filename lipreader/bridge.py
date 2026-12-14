@@ -10,7 +10,7 @@ from time import perf_counter
 
 import cv2
 
-from .assets import ROOT
+from .assets import HF_REPO, ROOT, ensure_all_models, missing_bytes, models_ready
 from .camera import WarmCamera
 from .dictation import Paragraph, correct_test, local_profile
 from .language import English
@@ -259,6 +259,8 @@ class Session:
 
     def caption(self, event):
         text = self.text.revise(event)
+        if event.final and self.pool.english is not None:
+            self.pool.english.set_context(self.text.context())
         emit("caption", text=text, final=event.final, ms=round(event.elapsed * 1000))
         if self.writer and self.writer.queue(text):
             self.writes.submit(self.writer.flush)
@@ -273,6 +275,7 @@ class Session:
                 try:
                     reader, english, tracker = self.pool.ensure_loaded(announce_loading=True)
                     english.set_terms(self.terms)
+                    english.set_context("")
                     if not self.stop.is_set():
                         listen(
                             reader,
@@ -310,6 +313,24 @@ class Session:
             emit("error", message="Couldn't save the local correction.")
 
 
+def _install_models(pool: RuntimePool):
+    last_pct = -1
+
+    def progress(name: str, done: int, total: int):
+        nonlocal last_pct
+        pct = min(100, int(done * 100 / max(total, 1)))
+        if pct != last_pct or done == total:
+            last_pct = pct
+            emit("download", file=name, done=done, total=total, pct=pct)
+
+    try:
+        emit("download", file="Connecting to HuggingFace…", done=0, total=missing_bytes(), pct=0)
+        ensure_all_models(on_progress=progress)
+        pool.ensure_loaded(announce_loading=True)
+    except Exception as exc:  # noqa: BLE001 - report download errors cleanly to onboarding UI
+        emit("onboarding_error", message=str(exc))
+
+
 def main():
     if sys.platform == "win32":
         import comtypes.client
@@ -317,12 +338,20 @@ def main():
         comtypes.client.GetModule("UIAutomationCore.dll")
     cv2.setNumThreads(1)
     pool = RuntimePool()
-    pool.ensure_loaded(announce_loading=False)
+    installer: threading.Thread | None = None
+    if models_ready():
+        pool.ensure_loaded(announce_loading=False)
+    else:
+        emit("onboarding", missingBytes=missing_bytes(), repo=HF_REPO)
     current = None
     try:
         for line in sys.stdin:
             request = json.loads(line)
-            if request["action"] == "stop":
+            if request["action"] == "install_models":
+                if installer is None or not installer.is_alive():
+                    installer = threading.Thread(target=_install_models, args=(pool,), daemon=True)
+                    installer.start()
+            elif request["action"] == "stop":
                 if current:
                     current.stop.set()
             elif request["action"] == "correct" and current:

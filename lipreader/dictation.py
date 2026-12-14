@@ -1,4 +1,4 @@
-"""One paragraph per shortcut pair, with a replaceable tail."""
+"""One paragraph per shortcut pair, with a replaceable tail and rolling context."""
 
 from .english import sentence
 from .profile import PROFILE, Profile
@@ -13,6 +13,13 @@ class Paragraph:
         self.committed = ""
         self.draft = ""
         self.raw = []
+
+    def context(self, max_words: int = 32) -> str:
+        """Return the trailing committed words for rolling multi-sentence rescoring."""
+        if not self.committed:
+            return ""
+        words = self.committed.split()
+        return " ".join(words[-max_words:])
 
     def revise(self, caption: Caption) -> str:
         phrase = caption.prediction.text(self.profile)

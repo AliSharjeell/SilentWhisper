@@ -9,6 +9,7 @@ import numpy as np
 
 from lipreader.vocabulary import SHIFT, VOCAB, fingerprint
 
+from .domain_vocab import DOMAIN_PHONES, DOMAIN_UTTERANCES
 from .english_data import CORPORA, TEXT, fetch_text
 
 WORDS = re.compile("[a-z]+(?:'[a-z]+)*")
@@ -44,15 +45,30 @@ def ngrams(tokens, order, minimum):
     return packed[starts[keep]], counts[keep].astype(np.uint32)
 
 
-def fit(paths: list[Path], dictionary: Path, output: Path):
+def fit(paths: list[Path], dictionary: Path, output: Path, *, include_domain: bool = False):
     phones = {}
     for row in dictionary.read_text(encoding="utf-8").splitlines():
         entry = row.split("#")[0].split()
         if entry and WORDS.fullmatch(entry[0]):
             phones[entry[0]] = len(entry) - 1
+    if include_domain:
+        for word, count in DOMAIN_PHONES.items():
+            phones.setdefault(word, count)
     counts = Counter()
     for words in utterances(paths):
         counts.update(words)
+    domain_lines: list[list[str]] = []
+    if include_domain:
+        # Modest weight so coding-agent and gaming vocabulary is well-supported
+        # without distorting everyday English word frequencies.
+        for word in DOMAIN_PHONES:
+            counts[word] += 12
+        for line in DOMAIN_UTTERANCES:
+            words = WORDS.findall(line.lower())
+            if words:
+                domain_lines.append(words)
+                for _ in range(8):
+                    counts.update(words)
     vocab = set(phones) | {w for w, n in counts.items() if n >= 3}
     keys = sorted((fingerprint(w), w) for w in vocab)
     ids = {word: i for i, (_, word) in enumerate(keys, 1)}
@@ -65,6 +81,11 @@ def fit(paths: list[Path], dictionary: Path, output: Path):
     for words in utterances(paths):
         rows.extend(ids.get(w, 0) for w in words)
         rows.append(0)
+    if include_domain:
+        for _ in range(8):
+            for words in domain_lines:
+                rows.extend(ids.get(w, 0) for w in words)
+                rows.append(0)
     tokens = np.frombuffer(rows, dtype=np.uint32)
     pairs, pc = ngrams(tokens, 2, 2)
     triples, tc = ngrams(tokens, 3, 4)
@@ -83,4 +104,9 @@ def fit(paths: list[Path], dictionary: Path, output: Path):
 
 if __name__ == "__main__":
     fetch_text()
-    fit([TEXT / f"{name}.txt" for name in CORPORA], TEXT / "cmudict.txt", VOCAB)
+    fit(
+        [TEXT / f"{name}.txt" for name in CORPORA],
+        TEXT / "cmudict.txt",
+        VOCAB,
+        include_domain=True,
+    )

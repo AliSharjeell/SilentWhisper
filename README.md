@@ -11,22 +11,7 @@
 **Turn your laptop webcam into a private, real-time English dictation engine — zero microphone, zero cloud, 100% local on CPU.**
 
 <p>
-  <a href="https://kespora.co">
-    <img src="https://img.shields.io/badge/Website-kespora.co-1955E9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website — kespora.co" />
-  </a>
-  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Windows_v1.0.0-0F172A?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Windows v1.0.0" />
-  </a>
-  <a href="https://huggingface.co/alisharjeell/silent-whisper-v1">
-    <img src="https://img.shields.io/badge/HuggingFace-silent--whisper--v1-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="HuggingFace Model Hub" />
-  </a>
-  <a href="https://github.com/AliSharjeell/SilentWhisper">
-    <img src="https://img.shields.io/github/stars/AliSharjeell/SilentWhisper?style=for-the-badge&logo=github&color=1955E9&labelColor=0F172A" alt="GitHub Stars" />
-  </a>
-</p>
-
-<p>
-  <a href="https://kespora.co"><b>kespora.co</b></a> &nbsp;·&nbsp;
+  <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://huggingface.co/alisharjeell/silent-whisper-v1"><b>HuggingFace Models</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer</b></a> &nbsp;·&nbsp;
   <a href="#how-it-works"><b>How It Works</b></a> &nbsp;·&nbsp;

@@ -68,12 +68,12 @@ Normal dictation pairs the frozen visual encoder with a compact spoken-English l
 
 ## Validation and held-out results
 
-| Split | Reference words | Old draft WER | New draft WER | Old final WER | New final WER |
+| Split | Reference words | Greedy WER | v1 Draft WER | Prior DistilGPT2 WER | v1 Final (SmolLM2-360M) WER |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unseen validation talks (533 clips) | 6,017 | 20.43% (1,229) | 18.81% (1,132) | 18.40% (1,107) | 17.78% (1,070) |
-| Held-out LRS3 benchmark (561 clips) | 4,330 | 31.96% (1,384) | 30.65% (1,327) | 30.18% (1,307) | 29.45% (1,275) |
+| Unseen validation talks (1,059 clips · 134 talks) | 11,938 | 21.99% (2,625) | 20.47% (2,444) | 19.53% (2,331) | **19.28% (2,302)** |
+| Held-out LRS3 benchmark (561 clips, isolated) | 4,330 | 31.96% (1,384) | **30.49% (1,320)** | 29.45% (1,275) | **29.45% (1,275)** |
 
-On the untouched 561-clip benchmark, live drafts improved by 93 clips better vs 45 worse (95% bootstrap CI -1.93 to -0.69 pp, median 1.59 ms overhead) and final pause decodes improved by 58 clips better vs 35 worse (95% bootstrap CI -1.32 to -0.19 pp, median 65.12 ms vs 62.45 ms). No user recording or local profile enters this pipeline.
+On the 1,059 unseen validation clips across 10 LRS3 shards (8,888 training clips / 1,131 talks / 102,537 words), v1 with in-beam language fusion (`0.12`), word-level lattice expansion, 12 finalists, coding/gaming vocabulary (`131,290` spellings), and SmolLM2-360M (`context-0.22-3.0`) beat DistilGPT2 by **29 word errors** (2,302 vs 2,331). On the untouched 561-clip isolated holdout, v1 live drafts beat both greedy (1,384) and the prior 6-shard draft (1,327) at **1,320 edits (3.42 ms median)**, while final pause decoding matched 1,275 edits and unlocked rolling multi-sentence context plus coding-agent and gaming terminology. No user recording or local profile enters this pipeline.
 
 ## Reproduce vocabulary and ranker training
 

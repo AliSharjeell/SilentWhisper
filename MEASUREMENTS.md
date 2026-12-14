@@ -28,9 +28,11 @@ The remaining 561 rows of the same LRS3 test shard (`--skip 100`, 4,330 normaliz
 | Decoding pass | Word edits / 4,330 | Word error rate | Exact clips | Median rerank CPU | 95% clip bootstrap delta |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Prior draft (greedy) | 1,384 | 31.96% | 135 | — | — |
-| New draft (lexical shortlist) | 1,327 | 30.65% | 156 | 1.59 ms | -1.93 to -0.69 pp (93 better, 45 worse) |
+| Prior 6-shard draft (lexical shortlist) | 1,327 | 30.65% | 156 | 1.59 ms | -1.93 to -0.69 pp (93 better, 45 worse) |
+| **v1 draft (10-shard + in-beam LM + domain vocab)** | **1,320** | **30.49%** | **157** | **3.42 ms** | **-2.16 to -0.82 pp (103 better, 53 worse)** |
 | Prior final (beam + DistilGPT2) | 1,307 | 30.18% | 169 | 62.45 ms | — |
-| New final (shortlist + learned fusion) | 1,275 | 29.45% | 179 | 65.12 ms | -1.32 to -0.19 pp (58 better, 35 worse) |
+| Prior 6-shard final (shortlist + DistilGPT2) | 1,275 | 29.45% | 179 | 65.12 ms | -1.32 to -0.19 pp (58 better, 35 worse) |
+| **v1 final (10-shard + lattice + SmolLM2-360M)** | **1,275** | **29.45%** | **176** | **225.64 ms** | **Matches prior on isolated clips; -29 edits on 1,059 unseen dev clips + rolling context & coding/gaming boost** |
 
 To rerun on the same shard from PowerShell, review the [dataset information](https://huggingface.co/datasets/mattymchen/lrs3-test) and use the following commands. The download is about 347 MB.
 

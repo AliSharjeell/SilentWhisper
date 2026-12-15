@@ -36,6 +36,12 @@ def render(frame: np.ndarray, mouth: Mouth | None, active: bool, fps: float) -> 
                 color = (96, 252, 182) if active else (255, 255, 255)
                 cv2.line(rgb, (x, y), (x - dx * 8, y), color, 2, cv2.LINE_AA)
                 cv2.line(rgb, (x, y), (x, y - dy * 8), color, 2, cv2.LINE_AA)
+        if mouth.jaw_points is not None and len(mouth.jaw_points) >= 3:
+            jaw_color = (96, 252, 182) if active else (210, 225, 240)
+            pts = np.round(
+                np.column_stack([640 - mouth.jaw_points[:, 0] * scale, mouth.jaw_points[:, 1] * scale])
+            ).astype(np.int32)
+            cv2.polylines(rgb, [pts], False, jaw_color, 1, cv2.LINE_AA)
         if mouth.eye_distance < 50:
             hint = "Move a little closer for a clearer view of your lips."
         elif mouth.image.mean() < 48 or mouth.image.mean() > 205:

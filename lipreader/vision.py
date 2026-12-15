@@ -1,4 +1,4 @@
-"""Track one face and produce stabilized mouth crops without a frame lookahead."""
+"""Track one face (lips + jaw) and produce stabilized mouth/jaw crops without lookahead."""
 
 from dataclasses import dataclass
 
@@ -7,6 +7,14 @@ import numpy as np
 
 from .model import SIDE
 
+# MediaPipe FaceMesh indices for lips (5 gaps) and lower jaw kinematics (4 gaps):
+#   Lips: inner vertical (13,14), width (61,291), outer vertical (0,17), left/right aperture
+#   Jaw:  nose-to-chin drop (2,152), jaw hinge width (172,397), lower-lip-to-chin (17,152),
+#         nasion-to-chin bridge (168,152) — catches mandibular motion before/larger than lips.
+LIP_GAPS = ((13, 14), (61, 291), (0, 17), (82, 87), (312, 317))
+JAW_GAPS = ((2, 152), (172, 397), (17, 152), (168, 152))
+JAW_CONTOUR = (172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397)
+
 
 @dataclass
 class Mouth:
@@ -14,6 +22,20 @@ class Mouth:
     shape: np.ndarray
     center: tuple[float, float]
     eye_distance: float
+    jaw: np.ndarray | None = None
+    jaw_points: np.ndarray | None = None
+
+
+def normalize_lighting(gray: np.ndarray) -> np.ndarray:
+    """Gentle adaptive CLAHE when outdoor glare or low light washes out mouth/jaw contrast."""
+    mean = float(gray.mean())
+    std = float(gray.std())
+    if std < 24.0 or mean < 56.0 or mean > 205.0:
+        clahe = cv2.createCLAHE(clipLimit=1.6, tileGridSize=(4, 4))
+        enhanced = clahe.apply(gray)
+        # Blend 60% enhanced + 40% original to preserve Auto-AVSR intensity statistics
+        return cv2.addWeighted(enhanced, 0.6, gray, 0.4, 0)
+    return gray
 
 
 class Tracker:
@@ -70,8 +92,15 @@ class Tracker:
         # Leave a little more context above the lips. Validated on calibration clips.
         transform = np.column_stack((rotation, [SIDE / 2, SIDE / 2 + 4] - rotation @ center))
         patch = cv2.warpAffine(frame, transform, (SIDE, SIDE))
-        gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+        gray = normalize_lighting(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY))
         # Ratios are independent of the distance to the camera.
-        gaps = [(13, 14), (61, 291), (0, 17), (82, 87), (312, 317)]
-        shape = np.array([np.linalg.norm(points[i] - points[j]) / distance for i, j in gaps])
-        return Mouth(gray, shape, tuple(center), float(distance))
+        shape = np.array(
+            [np.linalg.norm(points[i] - points[j]) / distance for i, j in LIP_GAPS],
+            dtype=np.float32,
+        )
+        jaw = np.array(
+            [np.linalg.norm(points[i] - points[j]) / distance for i, j in JAW_GAPS],
+            dtype=np.float32,
+        )
+        jaw_pts = points[list(JAW_CONTOUR)].astype(np.float32)
+        return Mouth(gray, shape, tuple(center), float(distance), jaw=jaw, jaw_points=jaw_pts)

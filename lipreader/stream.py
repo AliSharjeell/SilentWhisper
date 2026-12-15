@@ -58,13 +58,13 @@ class Window:
 
 
 class Segmenter:
-    """Accumulate 25 Hz observations. A pause commits the current draft."""
+    """Accumulate 25 Hz lip + jaw observations for 200+ WPM streaming endpointing."""
 
     limit = 160
     context = 24
 
     def __init__(
-        self, threshold: float = 0.032, pause: int = 20, interval: int = 10, whisper=False
+        self, threshold: float = 0.030, pause: int = 13, interval: int = 6, whisper=False
     ):
         self.threshold = threshold
         self.pause = pause
@@ -74,7 +74,8 @@ class Segmenter:
 
     def reset(self):
         self.shapes = deque(maxlen=6)
-        self.history = deque(maxlen=14)
+        self.jaws = deque(maxlen=6)
+        self.history = deque(maxlen=12)
         self.images = []
         self.missing = self.quiet = self.moving = self.start = self.last_draft = 0
 
@@ -84,10 +85,25 @@ class Segmenter:
 
     def finish(self) -> Window | None:
         window = None
-        if self.active and self.moving >= 5 and len(self.images) > self.start + 5:
+        if self.active and self.moving >= 4 and len(self.images) > self.start + 4:
             window = Window(np.stack(self.images), True, self.start, whisper=self.whisper)
         self.reset()
         return window
+
+    def _motion_energy(self, mouth: Mouth) -> float:
+        """Combined lip + jaw articulation energy (captures fast mandibular drop)."""
+        self.shapes.append(mouth.shape)
+        if mouth.jaw is not None:
+            self.jaws.append(mouth.jaw)
+        if len(self.shapes) < 3:
+            return 0.0
+        lip_energy = float((np.ptp(self.shapes, axis=0) * [1.0, 0.6, 0.85, 0.8, 0.8]).max())
+        jaw_energy = 0.0
+        if len(self.jaws) >= 3:
+            # Chin drop (nose->chin), jaw hinge width, lip->chin, nasion->chin
+            jaw_ptp = np.ptp(self.jaws, axis=0) * [0.85, 0.50, 0.70, 0.75]
+            jaw_energy = float(jaw_ptp.max())
+        return max(lip_energy, jaw_energy)
 
     def step(self, mouth: Mouth | None) -> Window | None:
         if mouth is None:
@@ -99,10 +115,9 @@ class Segmenter:
             return None
 
         self.missing = 0
-        self.shapes.append(mouth.shape)
-        change = np.ptp(self.shapes, axis=0) * [1, 0.6, 0.85, 0.8, 0.8]
-        threshold = 0.022 if self.whisper else self.threshold
-        motion = len(self.shapes) >= 3 and change.max() >= threshold
+        energy = self._motion_energy(mouth)
+        threshold = 0.020 if self.whisper else self.threshold
+        motion = energy >= threshold
         if motion:
             self.moving += 1
         elif not self.active:
@@ -111,12 +126,18 @@ class Segmenter:
             self.images.append(mouth.image)
         else:
             self.history.append(mouth.image)
-            if self.moving < 3:
+            # Trigger one frame earlier when jaw+lip velocity spikes sharply (200+ WPM onset)
+            onset_frames = 2 if energy >= threshold * 1.45 else 3
+            if self.moving < onset_frames:
                 return None
             self.images = list(self.history)
             self.history.clear()
         self.quiet = 0 if motion else self.quiet + 1
-        if self.quiet >= self.pause:
+        # Snap-shut fast pause commit when jaw & lips drop to near-zero energy after clear speech
+        fast_pause = (
+            self.moving >= 10 and energy < threshold * 0.35 and self.quiet >= max(9, self.pause - 3)
+        )
+        if self.quiet >= self.pause or fast_pause:
             return self.finish()
         length = len(self.images)
         if length >= self.limit:
@@ -129,10 +150,10 @@ class Segmenter:
             self.last_draft = len(self.images)
             return result
         if (
-            self.moving >= 5
-            and length >= 19
+            self.moving >= 4
+            and length >= 14
             and length - self.last_draft >= self.interval
-            and self.quiet < self.pause - 4
+            and self.quiet < self.pause - 3
         ):
             self.last_draft = length
             return Window(np.stack(self.images), False, self.start, whisper=self.whisper)

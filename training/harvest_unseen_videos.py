@@ -134,6 +134,8 @@ def download_video(video_id: str, out_dir: Path) -> tuple[Path | None, Path | No
         "--no-playlist",
         "--quiet",
         "--no-warnings",
+        "--extractor-args",
+        "youtube:player_client=android,tv_embedded,web",
         "-f",
         "bestvideo[height<=480][ext=mp4]/best[height<=480][ext=mp4]/best[height<=480]",
         "--write-sub",
@@ -222,9 +224,9 @@ def extract_clips(
             missed = 0
             step_t = t_start
             # Read sequential frames and resample cleanly to 25 Hz
-            cur_frame_idx = int(round(t_start * src_fps))
+            cur_frame_idx = round(t_start * src_fps)
             while len(crops) < n_target:
-                want_idx = int(round(step_t * src_fps))
+                want_idx = round(step_t * src_fps)
                 frame = None
                 while cur_frame_idx <= want_idx:
                     ok, frm = cap.read()

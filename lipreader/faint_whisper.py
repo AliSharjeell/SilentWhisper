@@ -15,11 +15,19 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
+
+from .assets import MODELS
 
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 10.0
+WHISPER_SOT = 50257
+WHISPER_NO_TIMESTAMPS = 50362
+WHISPER_EOT = 50256
 
 # High-frequency fricative/plosive letters that produce strong whisper air turbulence
 # even when vocal cords are completely silent (distinguishes homophenes like cat/hat, sip/zip, pat/mat).
@@ -181,3 +189,113 @@ class FaintWhisperMonitor:
         with self._lock:
             self._chunks.clear()
             self._buffered = 0
+
+
+def _mel_filterbank(sr: int = SAMPLE_RATE, n_fft: int = 400, n_mels: int = 80) -> np.ndarray:
+    """Slaney-style 80-bin mel filterbank matching OpenAI Whisper feature extractor."""
+    f_min, f_max = 0.0, sr / 2.0
+    f_sp = 200.0 / 3.0
+    min_log_hz = 1000.0
+    min_log_mel = (min_log_hz - f_min) / f_sp
+    logstep = np.log(6.4) / 27.0
+
+    def hz_to_mel(hz):
+        hz = np.asarray(hz, dtype=np.float64)
+        return np.where(hz >= min_log_hz, min_log_mel + np.log(hz / min_log_hz) / logstep, (hz - f_min) / f_sp)
+
+    def mel_to_hz(mels):
+        mels = np.asarray(mels, dtype=np.float64)
+        return np.where(mels >= min_log_mel, min_log_hz * np.exp(logstep * (mels - min_log_mel)), f_min + f_sp * mels)
+
+    m_min, m_max = float(hz_to_mel(f_min)), float(hz_to_mel(f_max))
+    m_pts = np.linspace(m_min, m_max, n_mels + 2)
+    f_pts = mel_to_hz(m_pts)
+    fft_freqs = np.linspace(0.0, sr / 2.0, n_fft // 2 + 1)
+    weights = np.zeros((n_mels, n_fft // 2 + 1), dtype=np.float32)
+    for i in range(n_mels):
+        left, center, right = f_pts[i], f_pts[i + 1], f_pts[i + 2]
+        lower = (fft_freqs - left) / max(center - left, 1e-12)
+        upper = (right - fft_freqs) / max(right - center, 1e-12)
+        weights[i] = np.maximum(0.0, np.minimum(lower, upper))
+        # Slaney area normalization
+        weights[i] *= 2.0 / max(right - left, 1e-12)
+    return weights
+
+
+_MEL_FILTERS: np.ndarray | None = None
+
+
+def whisper_log_mel(audio: np.ndarray, n_frames: int = 3000) -> np.ndarray:
+    """Compute [1, 80, 3000] OpenAI Whisper log-Mel spectrogram in pure NumPy."""
+    global _MEL_FILTERS  # noqa: PLW0603
+    if _MEL_FILTERS is None:
+        _MEL_FILTERS = _mel_filterbank()
+
+    n_samples = n_frames * 160
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if len(x) >= n_samples:
+        x = x[:n_samples]
+    else:
+        x = np.pad(x, (0, n_samples - len(x)))
+
+    # Center-padded STFT (n_fft=400, hop=160, Hann window)
+    padded = np.pad(x, (200, 200), mode="reflect")
+    win = np.hanning(400).astype(np.float32)
+    strides = (padded.strides[0] * 160, padded.strides[0])
+    frames = np.lib.stride_tricks.as_strided(padded, shape=(n_frames, 400), strides=strides)
+    mag2 = np.abs(np.fft.rfft(frames * win, axis=1)) ** 2  # [3000, 201]
+    mel = _MEL_FILTERS @ mag2.T  # [80, 3000]
+    log_spec = np.log10(np.maximum(mel, 1e-10))
+    log_spec = np.maximum(log_spec, log_spec.max() - 8.0)
+    log_spec = (log_spec + 4.0) / 4.0
+    return log_spec[None, :, :].astype(np.float32)
+
+
+class FaintWhisperASR:
+    """Runs our local 39M INT8 ONNX Faint-Whisper-Tiny acoustic model (~40 MB, ~45 ms CPU)."""
+
+    def __init__(self, directory: Path = MODELS, threads: int = 4):
+        enc_path = directory / "sw2_faint_whisper_encoder.int8.onnx"
+        dec_path = directory / "sw2_faint_whisper_decoder.int8.onnx"
+        tok_path = directory / "faint_whisper_tokenizer.json"
+        self.available = enc_path.is_file() and dec_path.is_file() and tok_path.is_file()
+        self.encoder = None
+        self.decoder = None
+        self.tokenizer: Tokenizer | None = None
+        if not self.available:
+            return
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads
+        opts.inter_op_num_threads = 1
+        self.encoder = ort.InferenceSession(str(enc_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.decoder = ort.InferenceSession(str(dec_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.tokenizer = Tokenizer.from_file(str(tok_path))
+
+    def transcribe(self, audio: np.ndarray, max_tokens: int = 48) -> tuple[str, float]:
+        """Return (transcript, mean_logprob) from raw 16 kHz audio via Faint-Whisper DSP + ONNX."""
+        if not self.available or self.encoder is None or self.decoder is None or self.tokenizer is None:
+            return "", -10.0
+        enhanced = enhance_faint_whisper(audio, SAMPLE_RATE)
+        mel = whisper_log_mel(enhanced)
+        enc_out = self.encoder.run(["encoder_hidden_states"], {"input_features": mel})[0]
+
+        ids = [WHISPER_SOT, WHISPER_NO_TIMESTAMPS]
+        logps: list[float] = []
+        for _ in range(max_tokens):
+            dec_in = np.asarray([ids], dtype=np.int64)
+            logits = self.decoder.run(
+                ["logits"],
+                {"decoder_input_ids": dec_in, "encoder_hidden_states": enc_out},
+            )[0][0]
+            # Stable log-softmax of winning token
+            m = float(logits.max())
+            lse = m + float(np.log(np.sum(np.exp(np.clip(logits - m, -80.0, 0.0)))))
+            tok = int(logits.argmax())
+            if tok == WHISPER_EOT:
+                break
+            logps.append(float(logits[tok]) - lse)
+            ids.append(tok)
+
+        raw = self.tokenizer.decode(ids[2:], skip_special_tokens=True).strip().lower()
+        conf = float(np.mean(logps)) if logps else -10.0
+        return raw, conf

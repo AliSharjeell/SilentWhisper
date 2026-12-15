@@ -8,7 +8,7 @@ from threading import Event
 import numpy as np
 
 from .camera import WarmCamera, replay, webcam
-from .faint_whisper import FaintWhisperMonitor, analyze_whisper_acoustics
+from .faint_whisper import FaintWhisperASR, FaintWhisperMonitor, analyze_whisper_acoustics
 from .language import English
 from .model import FPS, Reader
 from .stream import Segmenter, Window
@@ -44,6 +44,7 @@ def listen(
     mic = FaintWhisperMonitor() if (faint_whisper and video is None) else None
     if mic is not None and not mic.start():
         mic = None
+    whisper_asr = FaintWhisperASR() if mic is not None else None
     if video is not None:
         source = replay(video, stop)
     elif camera_pool is not None:
@@ -66,14 +67,22 @@ def listen(
         if mic is None or not window.final:
             return window
         duration = max(0.35, len(window.crops) / float(FPS))
-        acoustics = analyze_whisper_acoustics(mic.snapshot(duration))
+        pcm = mic.snapshot(duration)
+        acoustics = analyze_whisper_acoustics(pcm)
+        hints = window.audio_hints
+        if acoustics.active and whisper_asr is not None and whisper_asr.available:
+            audio_text, conf = whisper_asr.transcribe(pcm)
+            if audio_text and conf > -1.35:
+                # High-confidence faint-whisper acoustic match overrides homophene ambiguity
+                bonus = max(0.25, min(1.2, 1.35 + conf))
+                hints = (*hints, (audio_text, bonus))
         return Window(
             window.crops,
             window.final,
             window.start,
             window.stop,
             window.whisper,
-            window.audio_hints,
+            hints,
             acoustics,
         )
 

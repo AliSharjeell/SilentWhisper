@@ -5,6 +5,7 @@ from lipreader.faint_whisper import (
     analyze_whisper_acoustics,
     enhance_faint_whisper,
     score_candidate_acoustics,
+    whisper_log_mel,
 )
 
 
@@ -39,3 +40,12 @@ def test_silence_returns_zero_acoustic_bonus():
     acoustics = analyze_whisper_acoustics(silence)
     assert not acoustics.active
     assert score_candidate_acoustics("hello world", acoustics) == 0.0
+
+
+def test_whisper_log_mel_shape_and_finite():
+    t = np.arange(SAMPLE_RATE * 2, dtype=np.float32) / SAMPLE_RATE
+    audio = 0.05 * np.sin(2 * np.pi * 1200.0 * t)
+    mel = whisper_log_mel(audio)
+    assert mel.shape == (1, 80, 3000)
+    assert mel.dtype == np.float32
+    assert np.isfinite(mel).all()

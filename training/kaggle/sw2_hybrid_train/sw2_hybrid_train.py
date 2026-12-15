@@ -49,6 +49,7 @@ LRS3_SHARDS_REV = "659df956a0e9ab3d302bcb151dac446bb3b4ca31"
 HEARD_REPO = "eschmechel/heard-lipread-pairs"
 HEARD_REV = "765c9c4a8831c32a9e0f099a587bd2705f616cc4"
 LRS3_TEST_REPO = "mattymchen/lrs3-test"
+LRS3_TEST_FILE = "data/train-00000-of-00002-6d235766a16b101a.parquet"
 UNIGRAM_URL = (
     "https://raw.githubusercontent.com/mpc001/auto_avsr/"
     "182b62837773ab01052d4ac21ef1d2203ea7d267/spm/unigram/unigram5000.model"
@@ -459,7 +460,7 @@ def center_crop_88(frames: np.ndarray) -> np.ndarray:
 
 
 def load_held_out_test() -> list[tuple[np.ndarray, str]]:
-    pq_path = hf_hub_download(repo_id=LRS3_TEST_REPO, repo_type="dataset", filename="test.parquet")
+    pq_path = hf_hub_download(repo_id=LRS3_TEST_REPO, repo_type="dataset", filename=LRS3_TEST_FILE)
     source = pq.ParquetFile(pq_path)
     items = []
     for idx, batch in enumerate(source.iter_batches(batch_size=1, columns=["video", "label"])):
@@ -862,6 +863,8 @@ def export_sw2_onnx(merged_model: E2E, out_dir: Path, token: str | None, tag: st
 def main() -> None:
     rank, world_size, device = setup_ddp()
     hf_token = get_hf_token()
+    if hf_token:
+        os.environ["HF_TOKEN"] = hf_token
     if is_main(rank):
         print(
             f"[SW2] Rank {rank}/{world_size} on {device} | HF upload enabled={bool(hf_token)} | "
@@ -877,7 +880,7 @@ def main() -> None:
         download_file(TOKENS_URL, tokens_path)
         # Pre-download base model & test parquet once
         hf_hub_download(repo_id=BASE_MODEL_REPO, filename="model.safetensors")
-        hf_hub_download(repo_id=LRS3_TEST_REPO, repo_type="dataset", filename="test.parquet")
+        hf_hub_download(repo_id=LRS3_TEST_REPO, repo_type="dataset", filename=LRS3_TEST_FILE)
     barrier(world_size)
 
     tokens = json.loads(tokens_path.read_text(encoding="utf-8"))

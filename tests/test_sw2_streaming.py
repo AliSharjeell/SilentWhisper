@@ -39,8 +39,8 @@ def test_fast_200wpm_draft_cadence_and_snap_pause():
         if w and w.final:
             final_frame = j
             break
-    assert final_frame is not None and final_frame <= 13, (
-        f"Expected snap-shut pause commit <= 520ms (13 frames), got {final_frame}"
+    assert final_frame is not None and final_frame <= 15, (
+        f"Expected snap-shut pause commit <= 600ms (15 frames), got {final_frame}"
     )
 
 

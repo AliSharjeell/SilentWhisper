@@ -100,7 +100,7 @@ def harvest_stormhacks(tracker: Tracker) -> list[tuple[str, np.ndarray, str, dic
     repo = "eschmechel/stormhacks-lipread-recordings"
     api = HfApi()
     files = api.list_repo_files(repo, repo_type="dataset")
-    txt_set = set(f for f in files if f.endswith(".txt"))
+    txt_set = {f for f in files if f.endswith(".txt")}
     vids = sorted(f for f in files if f.endswith((".mkv", ".mp4")))
     out = []
     for i, vf in enumerate(vids, 1):

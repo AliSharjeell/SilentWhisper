@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw2-silent-webcam-ft",
+  "title": "SW2 Silent Webcam FineTune",
+  "code_file": "train_silent_webcam.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

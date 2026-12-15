@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw2-smollm2-ger",
+  "title": "SW2 SmolLM2 GER",
+  "code_file": "train_smollm2_ger.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

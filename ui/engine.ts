@@ -12,17 +12,22 @@ export type Preferences = {
   unloadMinutes: number
 }
 type Mode = "" | "test" | "live" | "replay"
+type Stage = "" | "idle" | "uv" | "python" | "models" | "loading"
 type Engine = {
   ready: boolean
   loaded: boolean
   loading: boolean
   onboarding: boolean
   needsPython: boolean
+  needsUv: boolean
   downloading: boolean
+  stage: Stage
   downloadFile: string
   downloadPct: number
   downloadDone: number
   downloadTotal: number
+  downloadSpeed: number
+  downloadEta: number | null
   onboardingError: string | null
   repo: string
   mode: Mode
@@ -39,8 +44,8 @@ export type Frame = {
 }
 export type Update = Frame |
   { type: "ready", replay: boolean, loaded?: boolean } |
-  { type: "onboarding", needsPython?: boolean, missingBytes?: number, repo?: string } |
-  { type: "download", file: string, done: number, total: number, pct: number } |
+  { type: "onboarding", needsPython?: boolean, needsUv?: boolean, missingBytes?: number, repo?: string } |
+  { type: "download", stage?: Stage, file: string, done: number, total: number, pct: number, speedBps?: number, etaSec?: number } |
   { type: "onboarding_error", message: string } |
   { type: "started", mode: Mode, shortcut: string } |
   { type: "caption", text: string, final: boolean, ms: number } |
@@ -63,9 +68,9 @@ export function useEngine() {
     shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5
   })
   const [engine, setEngine] = useState<Engine>({
-    ready: false, loaded: false, loading: false, onboarding: false, needsPython: false,
-    downloading: false, downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
-    onboardingError: null, repo: "alisharjeell/silent-whisper-v1",
+    ready: false, loaded: false, loading: false, onboarding: false, needsPython: false, needsUv: false,
+    downloading: false, stage: "", downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
+    downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/silent-whisper-v1",
     mode: "", stopping: false, replay: false, failure: null
   })
   const [notice, setNotice] = useState("")
@@ -85,33 +90,56 @@ export function useEngine() {
           ...s,
           onboarding: true,
           needsPython: !!event.needsPython,
+          needsUv: !!event.needsUv,
           downloading: false,
+          stage: "idle",
           downloadTotal: event.missingBytes ?? s.downloadTotal,
-          repo: event.repo ?? s.repo,
+          downloadSpeed: 0,
+          downloadEta: null,
           onboardingError: null
         }))
         break
       case "download":
+        setEngine(s => {
+          const nextStage = event.stage ?? s.stage
+          return {
+            ...s,
+            onboarding: true,
+            downloading: true,
+            stage: nextStage,
+            needsUv: nextStage === "python" || nextStage === "models" || nextStage === "loading" ? false : s.needsUv,
+            needsPython: nextStage === "models" || nextStage === "loading" ? false : s.needsPython,
+            onboardingError: null,
+            downloadFile: event.file,
+            downloadDone: event.done,
+            downloadTotal: event.total || s.downloadTotal,
+            downloadPct: event.pct,
+            downloadSpeed: event.speedBps ?? 0,
+            downloadEta: event.etaSec ?? null
+          }
+        })
+        break
+      case "onboarding_error":
         setEngine(s => ({
           ...s,
           onboarding: true,
-          downloading: true,
-          onboardingError: null,
-          downloadFile: event.file,
-          downloadDone: event.done,
-          downloadTotal: event.total || s.downloadTotal,
-          downloadPct: event.pct
+          downloading: false,
+          downloadSpeed: 0,
+          downloadEta: null,
+          onboardingError: event.message
         }))
-        break
-      case "onboarding_error":
-        setEngine(s => ({...s, onboarding: true, downloading: false, onboardingError: event.message}))
         break
       case "ready":
         setEngine(s => ({
           ...s,
           ready: true,
           onboarding: false,
+          needsPython: false,
+          needsUv: false,
           downloading: false,
+          stage: "",
+          downloadSpeed: 0,
+          downloadEta: null,
           onboardingError: null,
           loaded: event.loaded ?? true,
           loading: false,
@@ -119,7 +147,11 @@ export function useEngine() {
         }))
         break
       case "loading":
-        setEngine(s => ({...s, loading: true}))
+        setEngine(s => ({
+          ...s,
+          loading: true,
+          ...(s.onboarding ? { stage: "loading" as Stage, downloadFile: "Starting local AI engine…", downloadPct: 100, downloadSpeed: 0, downloadEta: null } : {})
+        }))
         break
       case "unloaded":
         setEngine(s => ({...s, loaded: false, loading: false}))

@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw2-hybrid-ctc-attention-train",
+  "title": "SW2 Hybrid CTC Attention Train",
+  "code_file": "sw2_hybrid_train.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

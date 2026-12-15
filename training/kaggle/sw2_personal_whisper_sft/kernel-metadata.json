@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw2-personal-whisper-sft",
+  "title": "SW2 Personal Faint Whisper SFT",
+  "code_file": "train_personal_whisper.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

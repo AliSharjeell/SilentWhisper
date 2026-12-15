@@ -38,7 +38,7 @@ def has_repetition_loop(text: str) -> bool:
         if words[i] == words[i + 1] == words[i + 2]:
             return True
     return any(words[i : i + 2] == words[i + 2 : i + 4] for i in range(len(words) - 3))
-MAX_SECONDS = 10.0
+MAX_SECONDS = 25.0
 WHISPER_SOT = 50257
 WHISPER_NO_TIMESTAMPS = 50362
 WHISPER_EOT = 50256
@@ -334,7 +334,7 @@ class FaintWhisperASR:
         self.decoder = ort.InferenceSession(str(dec_path), sess_options=opts, providers=["CPUExecutionProvider"])
         self.tokenizer = Tokenizer.from_file(str(tok_path))
 
-    def transcribe(self, audio: np.ndarray, max_tokens: int = 48) -> tuple[str, float]:
+    def transcribe(self, audio: np.ndarray, max_tokens: int = 96) -> tuple[str, float]:
         """Return (transcript, mean_logprob) from raw 16 kHz audio via Faint-Whisper DSP + ONNX."""
         if not self.available or self.encoder is None or self.decoder is None or self.tokenizer is None:
             return "", -10.0

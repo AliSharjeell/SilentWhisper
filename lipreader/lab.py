@@ -97,9 +97,38 @@ PACK2_PROMPTS: list[dict[str, Any]] = [
     {"id": "p2_thanks_help", "category": "Pack 2 · Visemes", "text": "thanks for helping me with this"},
 ]
 
+PACK3_PROMPTS: list[dict[str, Any]] = [
+    {
+        "id": "p3_api_auth",
+        "category": "Pack 3 · Dev Prompting",
+        "text": "hey can you check why the login api endpoint is returning a five hundred error after the last commit and add a quick test so it doesn't break again",
+    },
+    {
+        "id": "p3_ui_refactor",
+        "category": "Pack 3 · Dev Prompting",
+        "text": "please refactor the settings sidebar component in react so the dropdown loads real system devices instead of hardcoded numbers and keep the layout clean on smaller screens",
+    },
+    {
+        "id": "p3_db_cache",
+        "category": "Pack 3 · Dev Prompting",
+        "text": "look at the backend logs and see why the database query is timing out under load then add an index or simple cache before we deploy to production",
+    },
+    {
+        "id": "p3_git_ci",
+        "category": "Pack 3 · Dev Prompting",
+        "text": "switch to a new branch fix the typescript build warnings in the pull request run the full test suite locally and push everything to main once it passes",
+    },
+    {
+        "id": "p3_perf_debug",
+        "category": "Pack 3 · Dev Prompting",
+        "text": "the desktop app feels slow when starting the webcam so profile the startup pipeline remove any blocking calls on the main thread and verify memory usage stays low",
+    },
+]
+
 PROMPT_PACKS: dict[int, list[dict[str, Any]]] = {
     1: DEFAULT_PROMPTS,
     2: PACK2_PROMPTS,
+    3: PACK3_PROMPTS,
 }
 
 
@@ -434,7 +463,7 @@ class LabEngine:
             return {"ok": False, "error": "Too few frames captured (<4). Make sure your face is visible and hold slightly longer."}
 
         crops = np.stack(crops_list)
-        pcm = mic_ref.snapshot(min(10.0, duration + 0.15)) if use_mic and mic_ref is not None else None
+        pcm = mic_ref.snapshot(min(25.0, duration + 0.15)) if use_mic and mic_ref is not None else None
 
         t0 = time.perf_counter()
         enc_feat, log_probs = self.reader.predict_features(crops)
@@ -644,7 +673,7 @@ HTML_PAGE = """<!doctype html>
   .prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .prompt-cat { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
   .take-badge { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--wash); color: var(--ink); border: 1px solid var(--line); }
-  .prompt-text { font-size: 27px; font-weight: 650; margin: 8px 0 6px; line-height: 1.25; }
+  .prompt-text { font-size: 22px; font-weight: 620; margin: 8px 0 6px; line-height: 1.38; }
   .prompt-note { font-size: 13px; color: var(--warn); margin-bottom: 12px; }
   .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   button { cursor: pointer; border: 1px solid var(--line); background: var(--wash); color: var(--ink); border-radius: 11px; padding: 9px 14px; font-size: 13.5px; font-weight: 550; }
@@ -1036,7 +1065,7 @@ def main():
     parser = argparse.ArgumentParser(description="Silent Whisper 2 Internal SFT & Calibration Lab")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--camera", type=int, default=0)
-    parser.add_argument("--pack", type=int, default=1, choices=[1, 2])
+    parser.add_argument("--pack", type=int, default=1, choices=[1, 2, 3])
     parser.add_argument("--faint-whisper", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()

@@ -193,7 +193,7 @@ class AttentionDecoder:
             enc_feat = enc_feat[None, :, :]
         enc_f32 = enc_feat.astype(np.float32, copy=False)
         t_len = enc_f32.shape[1]
-        max_steps = max(8, min(80, int(t_len * max_len_ratio) + 4))
+        max_steps = max(8, min(120, int(t_len * max_len_ratio) + 4))
 
         # Anchor max decoding steps to actual CTC non-blank visual speech activity so
         # a short 1-word clip ("hello") cannot hallucinate a 10-word LRS3 filler sentence.

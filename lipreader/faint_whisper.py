@@ -201,7 +201,11 @@ def _mel_filterbank(sr: int = SAMPLE_RATE, n_fft: int = 400, n_mels: int = 80) -
 
     def hz_to_mel(hz):
         hz = np.asarray(hz, dtype=np.float64)
-        return np.where(hz >= min_log_hz, min_log_mel + np.log(hz / min_log_hz) / logstep, (hz - f_min) / f_sp)
+        return np.where(
+            hz >= min_log_hz,
+            min_log_mel + np.log(np.maximum(hz, min_log_hz) / min_log_hz) / logstep,
+            (hz - f_min) / f_sp,
+        )
 
     def mel_to_hz(mels):
         mels = np.asarray(mels, dtype=np.float64)
@@ -227,7 +231,7 @@ _MEL_FILTERS: np.ndarray | None = None
 
 def whisper_log_mel(audio: np.ndarray, n_frames: int = 3000) -> np.ndarray:
     """Compute [1, 80, 3000] OpenAI Whisper log-Mel spectrogram in pure NumPy."""
-    global _MEL_FILTERS  # noqa: PLW0603
+    global _MEL_FILTERS
     if _MEL_FILTERS is None:
         _MEL_FILTERS = _mel_filterbank()
 

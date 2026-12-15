@@ -63,9 +63,9 @@
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`Silent Whisper_1.0.0_x64-setup.exe`** from [**GitHub Releases (`v1.0.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest).
+1. Download **`Silent Whisper_1.0.1_x64-setup.exe`** from [**GitHub Releases (`v1.0.1`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest).
 2. Run the installer and launch **Silent Whisper** from your Start Menu.
-3. On first launch, click **Download models** in the onboarding screen — Silent Whisper automatically pulls and SHA-256 verifies the local model bundle (~545 MB) from [HuggingFace (`alisharjeell/silent-whisper-v1`)](https://huggingface.co/alisharjeell/silent-whisper-v1). *(Requires [uv](https://docs.astral.sh/uv/) if Python 3.12 isn't set up yet.)*
+3. On first launch, click **Install & Download Models** in the 3-step onboarding screen — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls the SHA-256 verified models (~545 MB) with 6-stream parallel acceleration from [HuggingFace (`alisharjeell/silent-whisper-v1`)](https://huggingface.co/alisharjeell/silent-whisper-v1). Zero manual terminal setup required.
 
 ### Option 2: Build from Source
 

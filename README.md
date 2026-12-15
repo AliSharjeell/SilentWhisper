@@ -219,23 +219,23 @@ Silent Whisper v1 captures much of the CPU-side decoding headroom, while the fro
 
 ```mermaid
 flowchart LR
-    S2["Silent Whisper 2 (In Development): Hybrid CTC+Attention, VSR-LLM, Jaw+Lip 200+ WPM & Optional Faint Whisper"] --> S3["Silent Whisper 3 (Planned): Causal Conformer, TB-Scale Multi-Corpus & Teacher Distillation"]
+    S2["Silent Whisper 2 (In Development): Hybrid CTC+Attention, Jaw+Lip 200+ WPM & Optional Faint Whisper"] --> S3["Silent Whisper 3 (Planned): End-to-End VSR-LLM, Causal Conformer, TB-Scale & Teacher Distillation"]
     S3 --> S4["Silent Whisper 4: NPU/iGPU & Cross-Platform Polish"]
 ```
 
 ### Silent Whisper 2 — Next-Gen Local Visual + Optional Faint Whisper Engine *(In Development)*
 
-Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release targeting **200+ WPM** continuous dictation and a massive WER reduction on laptop CPUs:
+Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release achieving **500+ WPM** CPU throughput (`0.37×` real-time) and cutting unseen validation WER from **19.28% → 11.23%** (-41% word errors):
 
-1. **Hybrid CTC + Attention Decoding & Visual Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder (`LRS3_V_WER19.1`, where 90% of training signal lives) alongside the CTC streaming head, and fine-tunes across 30K+ LRS3 clips + silent webcam data with **200+ WPM speed-perturbation (`0.85×–1.45×`)**, perspective yaw/pitch warps, glare/shadows, motion blur, frame-rate jitter, and subtle-motion whisper augmentation.
-2. **End-to-End VSR-LLM (~570M total params):** Connects the fine-tuned 200M visual encoder's continuous 768-dim lip/jaw embeddings directly into **SmolLM2-360M** through a learned temporal projector (Conv1d + MLP) so the LLM reads continuous visual speech features instead of discrete CTC text guesses alone.
-3. **Jaw + Lip Kinematic Tracking & 200+ WPM Streaming:** Tracks full lower-face & jaw landmarks (chin drop, mandibular velocity, jaw hinge displacement, and lip aperture velocity) alongside adaptive low-light normalization for faster speech onset detection, tighter pause endpointing, and continuous rolling prefix commits without 6.4 s boundary stalls.
-4. **Optional *Faint Whisper Boost* (Toggleable Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while users who want maximum homophene accuracy can optionally toggle local near-field faint-whisper audio fusion (180 Hz high-pass + 1.5–7 kHz fricative boost + lightweight local ONNX acoustic model fused into the visual lattice).
+1. **Hybrid CTC + 6-Layer Attention Decoding & Visual Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder (`trlrwlrs2lrs3vox2avsp_base`, where 90% of training signal lives) with **Watanabe in-beam CTC Prefix Scoring** alongside the CTC streaming head, and fine-tunes on 16K+ LRS3 clips + silent webcam data with frozen Conformer `BatchNorm1d`, **220+ WPM speed perturbation (`0.88×–1.40×`)**, perspective/pose warps, glare/shadows, frame stutter, and whisper motion damping. Held-out 561-clip exact matches jumped from **176 → 226–230** (+28–31%).
+2. **Jaw + Lip Kinematic Tracking & 200+ WPM Streaming:** Tracks 4 mandibular/jaw landmarks (chin drop, jaw hinge width, lip-to-chin, nasion-to-chin) alongside lip gaps and adaptive low-light CLAHE normalization for faster speech onset detection, 240 ms live drafts, and snap-shut pause commits.
+3. **Optional *Faint Whisper Boost* (Toggleable Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while users who want extra homophene accuracy can toggle local in-memory faint-whisper DSP fusion (180 Hz high-pass + 1.5–6.5 kHz fricative pre-emphasis + plosive/fricative acoustic scoring).
 
 ### Silent Whisper 3 — Scale & Streaming Architecture *(Planned — Requires Multi-A100 / TB-Scale Storage)*
 
+4. **End-to-end VSR-LLM (~570M–900M total params):** Connect continuous visual encoder embeddings directly into an LLM (`SmolLM2-360M` / `Qwen2.5-0.5B`) via a learned temporal projector trained across 50K–100K+ clips.
 5. **Full TB-scale multi-corpus visual pretraining:** Unfreeze and train across full multi-terabyte muted corpora (VoxCeleb2, AVSpeech, MuAViC) beyond LRS3.
-6. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding with a cacheable causal/chunked Conformer trained from scratch/distilled for constant-compute infinite paragraphs with zero boundary glitches.
+6. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding with a cacheable causal/chunked Conformer trained/distilled for constant-compute infinite paragraphs with zero boundary glitches.
 7. **Knowledge distillation from a larger teacher:** Distill heavier offline teachers (AV-HuBERT Large / Auto-AVSR Large) into a smaller, faster INT8 CPU student.
 8. **One-click personal silent-speech LoRA trainer:** Record 15–30 minutes of your own silently mouthed & whispered phrases on your webcam to train a ~5–15 MB personal LoRA adapter.
 

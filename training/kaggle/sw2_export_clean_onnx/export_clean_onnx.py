@@ -165,7 +165,7 @@ def main() -> None:
 
     ckpt_p = hf_hub_download(HF_CKPT_REPO, "hybrid_v2_bnfix/checkpoint_latest.pt", token=token)
     ckpt = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-    missing, unexpected = model.load_state_dict(ckpt["trainable_state"], strict=False)
+    _missing, unexpected = model.load_state_dict(ckpt["trainable_state"], strict=False)
     print(f"[EXPORT] Loaded Epoch {ckpt.get('epoch')} step {ckpt.get('global_step')} | unexpected={len(unexpected)}", flush=True)
     assert len(unexpected) == 0, f"Unexpected keys: {unexpected[:5]}"
 

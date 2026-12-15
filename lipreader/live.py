@@ -73,10 +73,8 @@ def listen(
         hints = window.audio_hints
         if acoustics.active and whisper_asr is not None and whisper_asr.available:
             audio_text, conf = whisper_asr.transcribe(pcm)
-            if audio_text and conf > -1.35:
-                # High-confidence faint-whisper acoustic match overrides homophene ambiguity
-                bonus = max(0.25, min(1.2, 1.35 + conf))
-                hints = (*hints, (audio_text, bonus))
+            if audio_text and conf >= -0.80:
+                hints = (*hints, (audio_text, conf))
         return Window(
             window.crops,
             window.final,

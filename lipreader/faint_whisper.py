@@ -12,6 +12,7 @@ local ONNX acoustic hypotheses) with visual lip+jaw candidates.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import deque
 from contextlib import suppress
@@ -348,5 +349,6 @@ class FaintWhisperASR:
             ids.append(tok)
 
         raw = self.tokenizer.decode(ids[2:], skip_special_tokens=True).strip().lower()
+        clean = " ".join(re.sub(r"[^a-z0-9'\s]", " ", raw).split())
         conf = float(np.mean(logps)) if logps else -10.0
-        return raw, conf
+        return clean, conf

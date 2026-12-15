@@ -61,42 +61,51 @@ class Window:
             # do not let the autoregressive Attention decoder hallucinate filler sentences.
             if not words and not self.audio_hints:
                 return Prediction([], "")
-            hyps = reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
+            hyps = reader.decode_hybrid(enc_feat, log_probs, beam_size=4) if words else []
             if hyps or self.audio_hints:
+                # 1. Rank visual Hybrid CTC + Attention beams on their native unnormalized scale
                 merged: dict[str, float] = {text: score for text, score in hyps}
                 if ranked and ranked not in merged:
                     base_score = hyps[-1][1] if hyps else -2.0
                     merged[ranked] = base_score - 0.5
-                for audio_text, audio_bonus in self.audio_hints:
-                    if audio_text in merged:
-                        merged[audio_text] += audio_bonus
-                    elif audio_text:
-                        base_score = hyps[-1][1] if hyps else -2.0
-                        merged[audio_text] = base_score - 0.35 + audio_bonus
                 cand_list = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
-                if self.acoustics is not None and self.acoustics.active:
+                if self.acoustics is not None and self.acoustics.active and cand_list:
                     cand_list = [
                         (t, sc + score_candidate_acoustics(t, self.acoustics))
                         for t, sc in cand_list
                     ]
                     cand_list.sort(key=lambda kv: kv[1], reverse=True)
-                if english and len(cand_list) > 1:
-                    lm_scores = english.scores([t for t, _ in cand_list])
-                    if lm_scores is not None:
-                        # Normalize SmolLM2 log-prob per word to match length-normalized Attention score
-                        best_idx = int(
-                            np.argmax(
-                                [
-                                    sc + 0.06 * (float(lm) / max(1, len(txt.split())))
-                                    for (txt, sc), lm in zip(cand_list, lm_scores, strict=True)
-                                ]
+
+                vis_text = ""
+                vis_score = -5.0
+                if cand_list:
+                    if english and len(cand_list) > 1:
+                        lm_scores = english.scores([t for t, _ in cand_list])
+                        if lm_scores is not None:
+                            best_idx = int(
+                                np.argmax(
+                                    [
+                                        sc + 0.06 * (float(lm) / max(1, len(txt.split())))
+                                        for (txt, sc), lm in zip(cand_list, lm_scores, strict=True)
+                                    ]
+                                )
                             )
-                        )
-                        ranked = cand_list[best_idx][0]
+                            vis_text, vis_score = cand_list[best_idx]
+                        else:
+                            vis_text, vis_score = cand_list[0]
                     else:
-                        ranked = cand_list[0][0]
-                else:
-                    ranked = cand_list[0][0]
+                        vis_text, vis_score = cand_list[0]
+
+                # 2. Confidence-calibrated Audio-Visual fusion (Faint Whisper Boost):
+                # Compare per-word visual confidence vs per-token acoustic log-prob cleanly.
+                ranked = vis_text
+                if self.audio_hints:
+                    audio_text, audio_conf = max(self.audio_hints, key=lambda kv: kv[1])
+                    vis_per_word = vis_score / max(1, len(vis_text.split())) if vis_text else -5.0
+                    if audio_text and audio_conf >= -0.80 and (
+                        not vis_text or (audio_conf + 0.30) > vis_per_word
+                    ):
+                        ranked = audio_text
                 return Prediction(words, ranked)
 
         # Keep drafts fast. At an overlap boundary use word timestamps, so

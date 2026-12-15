@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 
 from lipreader.faint_whisper import (
@@ -7,6 +9,7 @@ from lipreader.faint_whisper import (
     score_candidate_acoustics,
     whisper_log_mel,
 )
+from lipreader.stream import Window
 
 
 def test_enhance_faint_whisper_boosts_high_freq_and_suppresses_hum():
@@ -49,3 +52,36 @@ def test_whisper_log_mel_shape_and_finite():
     assert mel.shape == (1, 80, 3000)
     assert mel.dtype == np.float32
     assert np.isfinite(mel).all()
+
+
+class _FakeReader:
+    tokens: ClassVar[list[str]] = ["<blank>", "<unk>", "▁yes", "<eos>"]
+    attention: ClassVar[object] = object()
+
+    def __init__(self, vis_text: str, vis_score: float):
+        self._vis_text = vis_text
+        self._vis_score = vis_score
+
+    def predict_features(self, crops):
+        t = len(crops)
+        lp = np.full((t, 4), -10.0, dtype=np.float32)
+        lp[:, 0] = -0.05
+        lp[t // 2, 2] = -0.02
+        lp[t // 2, 0] = -4.0
+        return np.zeros((1, t, 4), dtype=np.float32), lp
+
+    def decode_hybrid(self, _enc, _lp, beam_size=4):
+        return [(self._vis_text, self._vis_score)]
+
+
+def test_calibrated_av_fusion_trusts_confident_whisper_and_ignores_noisy_whisper():
+    crops = np.zeros((20, 88, 88), dtype=np.uint8)
+    # Uncertain visual ("please open the limit", -4.8 / 4 = -1.2/word) vs confident whisper (-0.25)
+    r_uncertain = _FakeReader("please open the limit", -4.8)
+    pred = Window(crops, final=True, audio_hints=(("please open the email", -0.25),)).recognize(r_uncertain)
+    assert pred.ranked == "please open the email"
+
+    # Confident visual ("yes", -0.5) vs low-confidence noisy whisper ("to kiss", -1.31)
+    r_confident = _FakeReader("yes", -0.5)
+    pred2 = Window(crops, final=True, audio_hints=(("to kiss", -1.31),)).recognize(r_confident)
+    assert pred2.ranked == "yes"

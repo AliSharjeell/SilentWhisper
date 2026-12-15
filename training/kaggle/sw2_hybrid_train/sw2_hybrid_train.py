@@ -1053,6 +1053,7 @@ def main() -> None:
         optimizer.zero_grad(set_to_none=True)
         run_loss = run_ctc = run_att = 0.0
         micro = 0
+        had_bad = False
         ep_start = time.time()
 
         for step_idx, (vids, lengths, tgts, _labels) in enumerate(loader, 1):
@@ -1062,28 +1063,34 @@ def main() -> None:
 
             sync_now = (step_idx % GRAD_ACCUM == 0) or (step_idx == len(loader))
             loss, l_ctc, l_att = forward_loss(vids, lengths, tgts)
-            if not torch.isfinite(loss):
-                optimizer.zero_grad(set_to_none=True)
-                continue
-            scaler.scale(loss / GRAD_ACCUM).backward()
-
-            run_loss += float(loss.item())
-            run_ctc += float(l_ctc.item())
-            run_att += float(l_att.item())
-            micro += 1
+            if torch.isfinite(loss):
+                scaler.scale(loss / GRAD_ACCUM).backward()
+                run_loss += float(loss.item())
+                run_ctc += float(l_ctc.item())
+                run_att += float(l_att.item())
+                micro += 1
+            else:
+                had_bad = True
 
             if sync_now:
-                # Manually all-reduce gradients across DDP ranks cleanly (works reliably with custom forward_loss)
+                # Synchronize finite flag across ranks so NCCL collectives never desync!
+                ok = torch.tensor(0 if had_bad else 1, dtype=torch.int32, device=device)
                 if world_size > 1:
-                    for p in raw_model.parameters():
-                        if p.requires_grad and p.grad is not None:
-                            dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
-                scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_([p for p in raw_model.parameters() if p.requires_grad], 2.0)
-                scaler.step(optimizer)
-                scaler.update()
+                    dist.all_reduce(ok, op=dist.ReduceOp.MIN)
+                if int(ok.item()) == 1:
+                    if world_size > 1:
+                        for p in raw_model.parameters():
+                            if p.requires_grad:
+                                if p.grad is None:
+                                    p.grad = torch.zeros_like(p)
+                                dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_([p for p in raw_model.parameters() if p.requires_grad], 2.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                    scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
-                scheduler.step()
+                had_bad = False
                 global_step += 1
 
                 if is_main(rank) and global_step % 50 == 0:

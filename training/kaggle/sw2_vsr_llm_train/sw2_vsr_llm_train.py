@@ -48,11 +48,11 @@ LRS3_TEST_REPO = "mattymchen/lrs3-test"
 LRS3_TEST_FILE = "data/train-00000-of-00002-6d235766a16b101a.parquet"
 
 NUM_SHARDS = int(os.environ.get("SW2_LLM_SHARDS", "16"))
-STAGE1_EPOCHS = int(os.environ.get("SW2_LLM_STAGE1_EPOCHS", "2"))
-STAGE2_EPOCHS = int(os.environ.get("SW2_LLM_STAGE2_EPOCHS", "3"))
+STAGE1_EPOCHS = int(os.environ.get("SW2_LLM_STAGE1_EPOCHS", "1"))
+STAGE2_EPOCHS = int(os.environ.get("SW2_LLM_STAGE2_EPOCHS", "4"))
 BATCH_SIZE = int(os.environ.get("SW2_LLM_BATCH_SIZE", "4"))
 GRAD_ACCUM = int(os.environ.get("SW2_LLM_GRAD_ACCUM", "4"))
-SAVE_EVERY_STEPS = int(os.environ.get("SW2_LLM_SAVE_EVERY", "400"))
+SAVE_EVERY_STEPS = int(os.environ.get("SW2_LLM_SAVE_EVERY", "200"))
 MAX_WALL_HOURS = float(os.environ.get("SW2_LLM_MAX_WALL_HOURS", "10.0"))
 PROMPT_TEXT = "Transcribe silent lip speech: "
 START_TIME = time.time()
@@ -325,14 +325,18 @@ class VSRLLM(nn.Module):
             prompt_emb = embed_layer(self.prompt_ids).unsqueeze(0)
             inp = torch.cat([vis_emb, prompt_emb], dim=1)
             mask = torch.ones(1, inp.size(1), dtype=torch.long, device=device)
+            prev_cache = self.llm.config.use_cache
+            self.llm.config.use_cache = True
             gen = self.llm.generate(
                 inputs_embeds=inp,
                 attention_mask=mask,
                 max_new_tokens=max_new,
                 do_sample=False,
+                repetition_penalty=1.15,
                 pad_token_id=tokenizer.eos_token_id,
                 eos_token_id=tokenizer.eos_token_id,
             )
+            self.llm.config.use_cache = prev_cache
         return tokenizer.decode(gen[0], skip_special_tokens=True).strip()
 
 
@@ -520,7 +524,7 @@ def main() -> None:
     visual = load_visual_encoder(hf_token)
     llm = AutoModelForCausalLM.from_pretrained(LLM_REPO, torch_dtype=torch.float16)
     llm.gradient_checkpointing_enable()
-    n_lora = inject_llm_lora(llm, rank=16, alpha=32.0)
+    n_lora = inject_llm_lora(llm, rank=24, alpha=48.0)
 
     model = VSRLLM(visual, llm, prompt_ids).to(device)
     train_items, dev_items = prepare_data(NUM_SHARDS)
@@ -549,37 +553,47 @@ def main() -> None:
             else:
                 p.requires_grad_(False)
 
-        lr = 5e-4 if stage == 1 else 1e-4
+        lr = 6e-4 if stage == 1 else 2e-4
         optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.01)
         sampler.set_epoch(epoch)
         model.train()
         model.visual.eval()
+        model.llm.config.use_cache = False
         optimizer.zero_grad(set_to_none=True)
         run_loss = 0.0
         micro = 0
+        had_bad = False
 
         for step_idx, (vids, lengths, tgts) in enumerate(loader, 1):
             vids = vids.to(device, non_blocking=True)
             lengths = lengths.to(device, non_blocking=True)
             tgts = [t.to(device, non_blocking=True) for t in tgts]
             loss = model(vids, lengths, tgts)
-            if not torch.isfinite(loss):
-                optimizer.zero_grad(set_to_none=True)
-                continue
-            scaler.scale(loss / GRAD_ACCUM).backward()
-            run_loss += float(loss.item())
-            micro += 1
+            if torch.isfinite(loss):
+                scaler.scale(loss / GRAD_ACCUM).backward()
+                run_loss += float(loss.item())
+                micro += 1
+            else:
+                had_bad = True
 
             if step_idx % GRAD_ACCUM == 0 or step_idx == len(loader):
+                # Synchronize finite status across all ranks so NCCL collectives NEVER desync!
+                ok = torch.tensor(0 if had_bad else 1, dtype=torch.int32, device=device)
                 if world_size > 1:
-                    for p in model.parameters():
-                        if p.requires_grad and p.grad is not None:
-                            dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
-                scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.5)
-                scaler.step(optimizer)
-                scaler.update()
+                    dist.all_reduce(ok, op=dist.ReduceOp.MIN)
+                if int(ok.item()) == 1:
+                    if world_size > 1:
+                        for p in model.parameters():
+                            if p.requires_grad:
+                                if p.grad is None:
+                                    p.grad = torch.zeros_like(p)
+                                dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.5)
+                    scaler.step(optimizer)
+                    scaler.update()
                 optimizer.zero_grad(set_to_none=True)
+                had_bad = False
                 global_step += 1
 
                 if rank == 0 and global_step % 50 == 0:
@@ -601,6 +615,15 @@ def main() -> None:
 
                 if (time.time() - START_TIME) / 3600.0 >= MAX_WALL_HOURS:
                     break
+
+        if stage == 1:
+            if rank == 0:
+                ck = WORK_DIR / "checkpoint_latest.pt"
+                torch.save({"epoch": epoch + 1, "stage": stage, "step": global_step, "state": trainable_dict(model)}, ck)
+                hf_upload(ck, "vsr_llm_v2/checkpoint_latest.pt", hf_token)
+                print(f"[SW2-LLM] Stage 1 projector warmup done (step {global_step}), starting Stage 2 LoRA...", flush=True)
+            barrier(world_size)
+            continue
 
         dev_res = eval_vsr_llm(model, dev_eval, tokenizer, device, rank, world_size, f"ep{epoch+1}-dev")
         test_res = eval_vsr_llm(model, held_out, tokenizer, device, rank, world_size, f"ep{epoch+1}-test")

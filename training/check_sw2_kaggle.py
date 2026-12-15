@@ -12,9 +12,8 @@ HF_REPO = "alisharjeell/silent-whisper-v2-checkpoints"
 KERNELS = [
     "alisharjeell/sw2-faint-whisper-asr",
     "alisharjeell/sw2-smollm2-ger",
-    "alisharjeell/sw2-silent-webcam-ft",
+    "alisharjeell/sw2-silent-webcam-finetune",
     "alisharjeell/sw2-hybrid-ctc-attention-train",
-    "alisharjeell/sw2-vsr-llm-train",
 ]
 
 

@@ -60,12 +60,13 @@ NUM_SHARDS = int(os.environ.get("SW2_NUM_SHARDS", "16"))
 EPOCHS = int(os.environ.get("SW2_EPOCHS", "5"))
 BATCH_SIZE = int(os.environ.get("SW2_BATCH_SIZE", "4"))
 GRAD_ACCUM = int(os.environ.get("SW2_GRAD_ACCUM", "4"))
-LR = float(os.environ.get("SW2_LR", "1.5e-4"))
-CTC_WEIGHT = float(os.environ.get("SW2_CTC_WEIGHT", "0.30"))
-LORA_RANK = int(os.environ.get("SW2_LORA_RANK", "24"))
-LORA_ALPHA = float(os.environ.get("SW2_LORA_ALPHA", "48.0"))
+LR = float(os.environ.get("SW2_LR", "2.5e-5"))
+CTC_WEIGHT = float(os.environ.get("SW2_CTC_WEIGHT", "0.25"))
+LORA_RANK = int(os.environ.get("SW2_LORA_RANK", "16"))
+LORA_ALPHA = float(os.environ.get("SW2_LORA_ALPHA", "16.0"))
 SAVE_EVERY_STEPS = int(os.environ.get("SW2_SAVE_EVERY_STEPS", "400"))
 MAX_WALL_HOURS = float(os.environ.get("SW2_MAX_WALL_HOURS", "10.0"))
+HF_PREFIX = "hybrid_v2_bnfix"
 START_TIME = time.time()
 
 
@@ -313,18 +314,25 @@ def apply_lora_to_auto_avsr(model: E2E, rank: int = LORA_RANK, alpha: float = LO
                 setattr(module, child_name, LoRALinear(child, rank=rank, alpha=alpha))
                 injected.append(f"{module_name}.{child_name}")
 
-    # Unfreeze CTC projection, encoder frontend-to-conformer projection, decoder output layer, and final norms
-    for attr in ("proj_encoder", "ctc",):
-        for p in getattr(model, attr).parameters():
-            p.requires_grad_(True)
+    # Keep decoder.output_layer & proj_encoder frozen to preserve 3,448-hr vocabulary calibration;
+    # only adapt LoRA adapters + lightweight CTC projection head + final norms.
+    for p in model.ctc.parameters():
+        p.requires_grad_(True)
     for p in model.encoder.after_norm.parameters():
         p.requires_grad_(True)
     for p in model.decoder.after_norm.parameters():
         p.requires_grad_(True)
-    for p in model.decoder.output_layer.parameters():
-        p.requires_grad_(True)
 
     return injected
+
+
+def freeze_all_batchnorms(model: nn.Module) -> None:
+    """Keep all 3D/2D/1D BatchNorm stats (ResNet + all 12 Conformer conv modules) frozen."""
+    for mod in model.modules():
+        if isinstance(mod, (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d)):
+            mod.eval()
+            for p in mod.parameters():
+                p.requires_grad_(False)
 
 
 def merge_lora_inplace(model: nn.Module) -> None:
@@ -570,15 +578,23 @@ def prepare_training_data(
 
 
 def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
-    """Apply real-world webcam, 200+ WPM speed perturbation, lighting, and whisper damping."""
+    """50/50 clean + augmented curriculum: preserves clean accuracy while gaining 200+ WPM & webcam robustness."""
     # frames_u8: [T, H, W] (96x96 or 88x88)
     x = torch.from_numpy(frames_u8.astype(np.float32) / 255.0)  # [T, H, W]
     T, H, W = x.shape
 
-    if training:
-        # 1. 200+ WPM Speed Perturbation (40% prob): resample tempo 0.85x to 1.45x
-        if random.random() < 0.40 and T >= 18:
-            speed = random.uniform(0.85, 1.45)
+    # Keep 50% of training clips clean (center-crop + optional horizontal flip only) so clean WER improves too!
+    apply_heavy = training and (random.random() < 0.50)
+
+    if training and not apply_heavy:
+        if random.random() < 0.50:
+            x = torch.flip(x, dims=[-1])
+        sy, sx = (H - 88) // 2, (W - 88) // 2
+        x = x[:, sy : sy + 88, sx : sx + 88]
+    elif apply_heavy:
+        # 1. 200+ WPM Speed Perturbation (45% of augmented): resample tempo 0.88x to 1.40x
+        if random.random() < 0.45 and T >= 18:
+            speed = random.uniform(0.88, 1.40)
             new_t = max(12, min(220, round(T / speed)))
             if new_t != T:
                 x = F.interpolate(
@@ -593,16 +609,15 @@ def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
         if random.random() < 0.50:
             x = torch.flip(x, dims=[-1])
 
-        # 3. Random affine/pose jitter (rotation ±9 deg, scale 0.90-1.10, shift ±4 px) + crop to 88x88
-        if random.random() < 0.65:
-            angle = math.radians(random.uniform(-9.0, 9.0))
-            scale = random.uniform(0.90, 1.10)
-            tx = random.uniform(-0.06, 0.06)
-            ty = random.uniform(-0.06, 0.06)
+        # 3. Mild affine/pose jitter (rotation ±7 deg, scale 0.93-1.07, shift ±3 px) + crop to 88x88
+        if random.random() < 0.55:
+            angle = math.radians(random.uniform(-7.0, 7.0))
+            scale = random.uniform(0.93, 1.07)
+            tx = random.uniform(-0.04, 0.04)
+            ty = random.uniform(-0.04, 0.04)
             ca, sa = math.cos(angle) / scale, math.sin(angle) / scale
             theta = torch.tensor([[ca, -sa, tx], [sa, ca, ty]], dtype=torch.float32)
             grid = F.affine_grid(theta.unsqueeze(0), (1, 1, 88, 88), align_corners=False)
-            # Apply same spatial transform across all T frames efficiently
             x = F.grid_sample(
                 x.unsqueeze(1),
                 grid.expand(T, -1, -1, -1),
@@ -611,7 +626,6 @@ def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
                 align_corners=False,
             )[:, 0]
         else:
-            # Random 88x88 crop inside 96x96
             if H > 88 and W > 88:
                 sy = random.randint(0, H - 88)
                 sx = random.randint(0, W - 88)
@@ -620,35 +634,30 @@ def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
                 sy, sx = (H - 88) // 2, (W - 88) // 2
                 x = x[:, sy : sy + 88, sx : sx + 88]
 
-        # 4. Silent/Whisper motion damping (22% prob): smooth neighboring frames slightly
-        if random.random() < 0.22 and T >= 6:
-            alpha = random.uniform(0.15, 0.28)
+        # 4. Silent/Whisper motion damping (20% of augmented)
+        if random.random() < 0.20 and T >= 6:
+            alpha = random.uniform(0.12, 0.22)
             x_pad = F.pad(x.unsqueeze(0), (0, 0, 0, 0, 1, 1), mode="replicate")[0]
             x = (1.0 - 2 * alpha) * x + alpha * x_pad[:-2] + alpha * x_pad[2:]
 
-        # 5. Lighting, glare, shadows, gamma, noise (65% prob)
-        if random.random() < 0.65:
-            contrast = random.uniform(0.75, 1.30)
-            bright = random.uniform(-0.14, 0.14)
+        # 5. Lighting, glare, shadows, noise (55% of augmented)
+        if random.random() < 0.55:
+            contrast = random.uniform(0.82, 1.22)
+            bright = random.uniform(-0.10, 0.10)
             x = (x - 0.421) * contrast + 0.421 + bright
-            if random.random() < 0.35:
-                # Synthetic directional outdoor glare / shadow ramp across mouth/jaw
-                ramp = torch.linspace(-1.0, 1.0, 88)
-                if random.random() < 0.5:
-                    grad = ramp.view(1, 1, 88)
-                else:
-                    grad = ramp.view(1, 88, 1)
-                x = x + grad * random.uniform(-0.18, 0.18)
             if random.random() < 0.30:
-                x = x + torch.randn_like(x) * random.uniform(0.01, 0.04)
+                ramp = torch.linspace(-1.0, 1.0, 88)
+                grad = ramp.view(1, 1, 88) if random.random() < 0.5 else ramp.view(1, 88, 1)
+                x = x + grad * random.uniform(-0.14, 0.14)
+            if random.random() < 0.25:
+                x = x + torch.randn_like(x) * random.uniform(0.008, 0.025)
             x = x.clamp(0.0, 1.0)
 
-        # 6. Random webcam stutter / temporal frame masking (30% prob)
-        if random.random() < 0.30 and T >= 20:
-            for _ in range(random.randint(1, 2)):
-                span = random.randint(1, min(4, T // 8))
-                t0 = random.randint(0, T - span)
-                x[t0 : t0 + span] = x.mean()
+        # 6. Random webcam stutter / temporal frame masking (25% of augmented)
+        if random.random() < 0.25 and T >= 20:
+            span = random.randint(1, min(3, T // 10))
+            t0 = random.randint(0, T - span)
+            x[t0 : t0 + span] = x.mean()
     else:
         sy, sx = (H - 88) // 2, (W - 88) // 2
         x = x[:, sy : sy + 88, sx : sx + 88]
@@ -832,7 +841,7 @@ def export_sw2_onnx(merged_model: E2E, out_dir: Path, token: str | None, tag: st
     )
     quantize_dynamic(str(enc_fp32), str(enc_int8), weight_type=QuantType.QUInt8)
     enc_fp32.unlink(missing_ok=True)
-    hf_upload(enc_int8, f"hybrid_v2/{tag}/sw2_encoder_ctc.int8.onnx", token)
+    hf_upload(enc_int8, f"{HF_PREFIX}/{tag}/sw2_encoder_ctc.int8.onnx", token)
 
     # 2. 6-Layer Transformer Attention Decoder
     dec_fp32 = out_dir / "sw2_decoder_attn.fp32.onnx"
@@ -856,7 +865,7 @@ def export_sw2_onnx(merged_model: E2E, out_dir: Path, token: str | None, tag: st
     )
     quantize_dynamic(str(dec_fp32), str(dec_int8), weight_type=QuantType.QUInt8)
     dec_fp32.unlink(missing_ok=True)
-    hf_upload(dec_int8, f"hybrid_v2/{tag}/sw2_decoder_attn.int8.onnx", token)
+    hf_upload(dec_int8, f"{HF_PREFIX}/{tag}/sw2_decoder_attn.int8.onnx", token)
     merged_model.to(orig_device)
 
 
@@ -896,38 +905,51 @@ def main() -> None:
     if is_main(rank):
         print(f"[SW2] Loaded Auto-AVSR base strictly + {len(held_out)} held-out LRS3 test clips", flush=True)
 
-    # --- Phase A: Baseline Held-Out Benchmark (0 training steps) ---
-    base_metrics_path = WORK_DIR / "baseline_metrics.json"
-    if not base_metrics_path.exists():
-        b4 = evaluate_clips(
-            model, held_out, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag="baseline-test-b4"
-        )
-        if is_main(rank):
-            base_metrics_path.write_text(json.dumps({"baseline_b4": b4}, indent=2), encoding="utf-8")
-            hf_upload(base_metrics_path, "hybrid_v2/baseline_metrics.json", hf_token)
-            # Also export baseline Hybrid ONNX immediately so we have a guaranteed 19%-WER artifact even if training fails!
-            export_sw2_onnx(model, WORK_DIR / "onnx_base", hf_token, tag="baseline")
-    barrier(world_size)
-
-    # --- Phase B: Prepare 16-20 LRS3 shards + Heard Silent Clips ---
+    # --- Phase A: Prepare data & Baseline Benchmark (0 steps on dev + 1.35x fast 200+WPM dev + held-out test) ---
     if is_main(rank):
         prepare_training_data(sp, vocab, NUM_SHARDS)
     barrier(world_size)
     train_items, dev_items = prepare_training_data(sp, vocab, NUM_SHARDS)
 
-    # Pre-load a fixed 240-clip unseen dev subset into RAM for fast per-epoch WER checks
     dev_eval_clips = [
         (center_crop_88(np.load(p, allow_pickle=False)), lbl)
         for p, lbl, _t, _s in dev_items[:240]
     ]
+    # 1.35x speed-perturbed dev clips (~220+ WPM stress test)
+    fast_dev_clips = []
+    for crops, lbl in dev_eval_clips[:120]:
+        new_t = max(12, round(len(crops) / 1.35))
+        idx_f = np.linspace(0, len(crops) - 1, new_t).round().astype(int)
+        fast_dev_clips.append((crops[idx_f], lbl))
+
+    base_metrics_path = WORK_DIR / "baseline_metrics_bnfix.json"
+    if not base_metrics_path.exists():
+        b_dev = evaluate_clips(
+            model, dev_eval_clips, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag="base-dev"
+        )
+        b_fast = evaluate_clips(
+            model, fast_dev_clips, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag="base-fast220wpm"
+        )
+        b_test = evaluate_clips(
+            model, held_out, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag="base-test"
+        )
+        if is_main(rank):
+            base_metrics_path.write_text(
+                json.dumps({"dev": b_dev, "fast_220wpm": b_fast, "test": b_test}, indent=2),
+                encoding="utf-8",
+            )
+            hf_upload(base_metrics_path, f"{HF_PREFIX}/baseline_metrics.json", hf_token)
+    barrier(world_size)
+
     if is_main(rank):
         print(
             f"[SW2] Dataset ready: train={len(train_items)}, dev={len(dev_items)}, dev_eval={len(dev_eval_clips)}",
             flush=True,
         )
 
-    # Apply LoRA & unfreeze heads
+    # Apply LoRA & freeze ALL BatchNorm layers (ResNet + all 12 Conformer conv modules!)
     injected = apply_lora_to_auto_avsr(model, rank=LORA_RANK, alpha=LORA_ALPHA)
+    freeze_all_batchnorms(model)
     model = model.to(device)
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total_params = sum(p.numel() for p in model.parameters())
@@ -977,12 +999,12 @@ def main() -> None:
     global_step = 0
     best_dev_wer = 999.0
     history = []
-    resume_file = WORK_DIR / "checkpoint_latest.pt"
+    resume_file = WORK_DIR / "checkpoint_latest_bnfix.pt"
     if is_main(rank) and hf_token and not resume_file.exists():
         try:
             dl = hf_hub_download(
                 repo_id=HF_CKPT_REPO,
-                filename="hybrid_v2/checkpoint_latest.pt",
+                filename=f"{HF_PREFIX}/checkpoint_latest.pt",
                 token=hf_token,
             )
             resume_file.write_bytes(Path(dl).read_bytes())
@@ -1026,8 +1048,8 @@ def main() -> None:
     for epoch in range(start_epoch, EPOCHS):
         sampler.set_epoch(epoch)
         raw_model.train()
-        # Keep ResNet frontend BatchNorm stats frozen in eval mode for stability on small micro-batches!
-        raw_model.frontend.eval()
+        # Keep ALL BatchNorm stats (ResNet + all 12 Conformer conv modules) frozen in eval mode!
+        freeze_all_batchnorms(raw_model)
         optimizer.zero_grad(set_to_none=True)
         run_loss = run_ctc = run_att = 0.0
         micro = 0
@@ -1091,7 +1113,7 @@ def main() -> None:
                             },
                             resume_file,
                         )
-                        hf_upload(resume_file, "hybrid_v2/checkpoint_latest.pt", hf_token)
+                        hf_upload(resume_file, f"{HF_PREFIX}/checkpoint_latest.pt", hf_token)
                     barrier(world_size)
 
                 # Wall-clock safety cutoff before Kaggle's 12h timeout
@@ -1099,9 +1121,12 @@ def main() -> None:
                     stop_early = True
                     break
 
-        # End-of-epoch evaluation on unseen dev + untouched 561-clip held-out test
+        # End-of-epoch evaluation on unseen dev + 220 WPM fast dev + untouched 561-clip held-out test
         dev_res = evaluate_clips(
             raw_model, dev_eval_clips, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag=f"ep{epoch+1}-dev"
+        )
+        fast_res = evaluate_clips(
+            raw_model, fast_dev_clips, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag=f"ep{epoch+1}-fast220"
         )
         test_res = evaluate_clips(
             raw_model, held_out, tokens, device, rank, world_size, beam_size=4, ctc_weight=0.15, tag=f"ep{epoch+1}-test"
@@ -1113,16 +1138,19 @@ def main() -> None:
                 "global_step": global_step,
                 "epoch_min": round((time.time() - ep_start) / 60.0, 2),
                 "dev": dev_res,
+                "fast_220wpm": fast_res,
                 "test": test_res,
             }
             history.append(entry)
             metrics_file = WORK_DIR / "train_metrics.json"
             metrics_file.write_text(json.dumps(history, indent=2), encoding="utf-8")
-            hf_upload(metrics_file, "hybrid_v2/train_metrics.json", hf_token)
+            hf_upload(metrics_file, f"{HF_PREFIX}/train_metrics.json", hf_token)
 
-            improved = dev_res["hybrid_wer"] < best_dev_wer
+            # Composite selection metric: clean dev + 220 WPM fast dev
+            score = 0.65 * dev_res["hybrid_wer"] + 0.35 * fast_res["hybrid_wer"]
+            improved = score < best_dev_wer
             if improved:
-                best_dev_wer = dev_res["hybrid_wer"]
+                best_dev_wer = score
                 best_pt = WORK_DIR / "best_trainable.pt"
                 torch.save(
                     {
@@ -1130,14 +1158,15 @@ def main() -> None:
                         "epoch": epoch + 1,
                         "global_step": global_step,
                         "dev": dev_res,
+                        "fast_220wpm": fast_res,
                         "test": test_res,
                     },
                     best_pt,
                 )
-                hf_upload(best_pt, "hybrid_v2/best_trainable.pt", hf_token)
+                hf_upload(best_pt, f"{HF_PREFIX}/best_trainable.pt", hf_token)
                 print(
-                    f"[SW2] NEW BEST dev Hybrid WER={best_dev_wer:.2f}% | "
-                    f"held-out test CTC={test_res['ctc_wer']:.2f}% Hybrid={test_res['hybrid_wer']:.2f}%",
+                    f"[SW2] NEW BEST composite={best_dev_wer:.2f}% | dev={dev_res['hybrid_wer']:.2f}% | "
+                    f"fast220={fast_res['hybrid_wer']:.2f}% | test={test_res['hybrid_wer']:.2f}%",
                     flush=True,
                 )
 
@@ -1153,7 +1182,7 @@ def main() -> None:
                 },
                 resume_file,
             )
-            hf_upload(resume_file, "hybrid_v2/checkpoint_latest.pt", hf_token)
+            hf_upload(resume_file, f"{HF_PREFIX}/checkpoint_latest.pt", hf_token)
         barrier(world_size)
         if stop_early:
             if is_main(rank):
@@ -1170,7 +1199,7 @@ def main() -> None:
         merge_lora_inplace(raw_model)
         merged_file = WORK_DIR / "sw2_best_merged.pt"
         torch.save(raw_model.state_dict(), merged_file)
-        hf_upload(merged_file, "hybrid_v2/best/sw2_best_merged.pt", hf_token)
+        hf_upload(merged_file, f"{HF_PREFIX}/best/sw2_best_merged.pt", hf_token)
         export_sw2_onnx(raw_model, WORK_DIR / "onnx_best", hf_token, tag="best")
         print("[SW2] ALL DONE! Checkpoints & INT8 ONNX models uploaded to HF Hub.", flush=True)
 

@@ -37,8 +37,8 @@ def main() -> None:
 
     print("\n=== Latest Metrics ===")
     for remote in [
-        "hybrid_v2/baseline_metrics.json",
-        "hybrid_v2/train_metrics.json",
+        "hybrid_v2_bnfix/baseline_metrics.json",
+        "hybrid_v2_bnfix/train_metrics.json",
         "vsr_llm_v2/train_metrics.json",
     ]:
         try:

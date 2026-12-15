@@ -11,12 +11,16 @@ fn default_auto_update() -> bool {
     true
 }
 
+fn default_faint_whisper() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Settings {
     pub shortcut: String,
     #[serde(default)]
     pub whisper: bool,
-    #[serde(rename = "faintWhisper", default)]
+    #[serde(rename = "faintWhisper", default = "default_faint_whisper")]
     pub faint_whisper: bool,
     pub camera: u8,
     #[serde(default)]
@@ -56,7 +60,7 @@ pub fn load(app: &AppHandle) -> Settings {
         .unwrap_or(Settings {
             shortcut: "Ctrl+Space".into(),
             whisper: false,
-            faint_whisper: false,
+            faint_whisper: default_faint_whisper(),
             camera: 0,
             microphone: String::new(),
             theme: "dark".into(),

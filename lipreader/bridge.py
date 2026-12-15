@@ -290,7 +290,7 @@ class Session:
                             tracker=tracker,
                             camera_pool=self.pool.camera,
                             keep_camera=self.pool.unload_minutes != 0,
-                            faint_whisper=bool(req.get("faintWhisper", False)),
+                            faint_whisper=bool(req.get("faintWhisper", True)),
                             microphone=str(req.get("microphone", "") or ""),
                         )
                 finally:

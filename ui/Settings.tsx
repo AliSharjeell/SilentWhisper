@@ -130,7 +130,7 @@ export function Settings({session:s}: {session:Session}) {
         <Recorder session={s}/>
       </Row>
       <Row icon={<Mic/>} label="Faint Whisper Boost · Audio-Visual"
-        hint="Off by default. Uses local mic to fuse faint whispers with lip & jaw reading.">
+        hint="On by default. Fuses local faint whispers with lip & jaw reading. Turn off for camera-only mode.">
         <Switch aria-label="Faint Whisper Boost" checked={!!s.settings.faintWhisper} disabled={busy}
           onCheckedChange={faintWhisper => s.save({faintWhisper})}/>
       </Row>

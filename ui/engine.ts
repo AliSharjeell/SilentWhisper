@@ -135,7 +135,7 @@ const DEFAULT_UPDATE: AppUpdate = {
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: false,
+    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: true,
     mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5, autoUpdate: true
   })
   const [engine, setEngine] = useState<Engine>({

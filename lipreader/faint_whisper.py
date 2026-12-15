@@ -1,13 +1,13 @@
-"""Optional local Faint Whisper audio-visual fusion (OFF by default).
+"""Local Faint Whisper audio-visual fusion (ON by default, toggleable off for camera-only mode).
 
 Inspired by Hirotaka Hiraki, "SilentWhisper: inaudible faint whisper speech input
 for silent speech interaction" (CHI EA '25, DOI: 10.1145/3706599.3721185).
 
-Pure webcam mode never opens the microphone. Only when the user explicitly enables
-Faint Whisper Boost does this module open a local in-memory 16 kHz audio ring buffer,
-apply whisper-band DSP (180 Hz high-pass + 0.95 pre-emphasis for 1.5-6.5 kHz fricatives
-and plosives + adaptive soft-knee gain), and fuse acoustic homophene cues (and optional
-local ONNX acoustic hypotheses) with visual lip+jaw candidates.
+When Faint Whisper Boost is turned off, pure webcam mode never opens the microphone.
+When enabled, this module opens a local in-memory 16 kHz audio ring buffer (never saved
+to disk), applies whisper-band DSP (180 Hz high-pass + 0.92 pre-emphasis for 1.5-6.5 kHz
+fricatives and plosives + adaptive soft-knee gain), and fuses acoustic homophene cues and
+local 39M INT8 Faint-Whisper-Tiny hypotheses with visual lip+jaw candidates.
 """
 
 from __future__ import annotations

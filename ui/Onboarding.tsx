@@ -92,7 +92,7 @@ export function Onboarding({ session: s }: { session: Session }) {
         <h2>Set up Silent Whisper</h2>
         <p className="onboarding-sub">
           Everything installs automatically — no Python or terminal setup needed. Runs 100% locally
-          on your CPU with no microphone.
+          on your CPU with zero cloud calls.
         </p>
 
         <ol className="onboarding-steps">

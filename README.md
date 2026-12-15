@@ -225,11 +225,16 @@ flowchart LR
 
 ### Silent Whisper 2 — Next-Gen Local Visual + Optional Faint Whisper Engine *(In Development)*
 
-Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release achieving **500+ WPM** CPU throughput (`0.37×` real-time) and cutting unseen validation WER from **19.28% → 11.23%** (-41% word errors):
+Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release achieving **539–685 WPM** CPU throughput (`0.29–0.37×` real-time) across every real-world benchmark:
 
-1. **Hybrid CTC + 6-Layer Attention Decoding & Visual Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder (`trlrwlrs2lrs3vox2avsp_base`, where 90% of training signal lives) with **Watanabe in-beam CTC Prefix Scoring** alongside the CTC streaming head, and fine-tunes on 16K+ LRS3 clips + silent webcam data with frozen Conformer `BatchNorm1d`, **220+ WPM speed perturbation (`0.88×–1.40×`)**, perspective/pose warps, glare/shadows, frame stutter, and whisper motion damping. Held-out 561-clip exact matches jumped from **176 → 226–230** (+28–31%).
+1. **Hybrid CTC + 6-Layer Attention Decoding & Real Silent-Webcam Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder with **Watanabe in-beam CTC Prefix Scoring**, fine-tuned on Kaggle 2× T4 with frozen Conformer `BatchNorm1d`, 220+ WPM speed perturbation, real unseen silent laptop-webcam recordings (`StormHacks` + `Confusable-100` + `Heard`), and clean per-channel INT8 quantization (FP32 output heads):
+   - **Unseen validation (`dev`):** `19.28%` (v1 Final) → **`11.23%` WER** (**-41.7% fewer word errors**, 52.1% exact sentences).
+   - **Untouched 561-clip held-out LRS3:** `176` exact clips (v1 Final) → **`223–231` exact clips (+27–31%)**, `29.45%` → **`27.6%–27.8%` WER**, faster finalize (`198.6 ms` vs `225.6 ms`).
+   - **Unseen real silent laptop-webcam speaker (`p3`, 80 zero-voice clips, local CPU):** `54.49%` WER (`7/80` exact) → **`48.97%` WER (`19/80` exact = 2.71× more perfect silent sentences)** at `0.311×` real-time.
 2. **Jaw + Lip Kinematic Tracking & 200+ WPM Streaming:** Tracks 4 mandibular/jaw landmarks (chin drop, jaw hinge width, lip-to-chin, nasion-to-chin) alongside lip gaps and adaptive low-light CLAHE normalization for faster speech onset detection, 240 ms live drafts, and snap-shut pause commits.
-3. **Optional *Faint Whisper Boost* (Toggleable Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while users who want extra homophene accuracy can toggle local in-memory faint-whisper DSP fusion (180 Hz high-pass + 1.5–6.5 kHz fricative pre-emphasis + plosive/fricative acoustic scoring).
+3. **Optional *Faint Whisper Boost* (Toggleable 39M INT8 ONNX Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while toggling **Faint Whisper Boost** runs our fine-tuned **39M `Faint-Whisper-Tiny` INT8 ONNX** (~60 MB total, pure-NumPy log-Mel + 180 Hz HPF + 1.5–6.5 kHz fricative boost, **`2,083 WPM` / `0.11×` real-time on CPU**) trained on real ThinkPad laptop-mic whispers:
+   - **Clean laptop-mic whisper:** `35.00%` (stock `whisper-tiny.en`) → **`22.12%` WER (-12.88 pp)**.
+   - **Ultra-faint noisy whisper (`-22 dB`, 4 dB SNR fan noise):** `66.92%` → **`41.15%` WER (-25.77 pp)**.
 
 ### Silent Whisper 3 — Scale & Streaming Architecture *(Planned — Requires Multi-A100 / TB-Scale Storage)*
 

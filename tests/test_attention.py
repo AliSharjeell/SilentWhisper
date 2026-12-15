@@ -1,6 +1,29 @@
 import numpy as np
 
-from lipreader.attention import AttentionDecoder, ctc_sequence_logprob, decode_pieces
+from lipreader.attention import (
+    AttentionDecoder,
+    CTCPrefixScorer,
+    ctc_sequence_logprob,
+    decode_pieces,
+)
+
+
+def test_ctc_prefix_scorer_matches_exact_full_dp_including_repeats():
+    rng = np.random.default_rng(42)
+    raw = rng.normal(size=(12, 6)).astype(np.float64)
+    log_probs = raw - np.log(np.exp(raw).sum(axis=-1, keepdims=True))
+    scorer = CTCPrefixScorer(log_probs, eos=5)
+
+    for seq in ([2, 3], [2, 2, 3], [4, 2, 2, 4]):
+        state = scorer.initial_state()
+        last = -1
+        for tok in seq:
+            psi, next_r = scorer.score_candidates(state, last, np.array([tok]))
+            state = (next_r[0], float(psi[0]), state[2] + 1)
+            last = tok
+        eos_psi, _ = scorer.score_candidates(state, last, np.array([5]))
+        exact = ctc_sequence_logprob(log_probs, seq)
+        assert abs(float(eos_psi[0]) - exact) < 1e-5
 
 
 def test_ctc_sequence_logprob_exact_match_beats_mismatch():

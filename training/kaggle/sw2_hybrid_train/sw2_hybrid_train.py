@@ -87,7 +87,7 @@ def get_hf_token() -> str | None:
 def bootstrap_env() -> None:
     if int(os.environ.get("LOCAL_RANK", "0")) != 0:
         return
-    pkgs = ["sentencepiece", "safetensors", "huggingface_hub", "onnx", "onnxruntime", "pyarrow"]
+    pkgs = ["sentencepiece", "safetensors", "huggingface_hub", "onnx", "onnxruntime", "onnxscript", "pyarrow"]
     missing = []
     for p in pkgs:
         try:
@@ -127,22 +127,22 @@ if __name__ == "__main__" and "SW2_BOOTSTRAPPED" not in os.environ:
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
+from urllib.request import urlopen
+
 import numpy as np
 import pyarrow.parquet as pq
 import sentencepiece as spm
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 import torch.nn.functional as F
-from huggingface_hub import HfApi, hf_hub_download
-from safetensors.torch import load_file as load_safetensors
-from torch.utils.data import DataLoader, Dataset, DistributedSampler
-from urllib.request import urlopen
-
 from espnet.nets.pytorch_backend.e2e_asr_conformer import E2E
 from espnet.nets.pytorch_backend.nets_utils import make_non_pad_mask
 from espnet.nets.pytorch_backend.transformer.add_sos_eos import add_sos_eos
 from espnet.nets.pytorch_backend.transformer.mask import subsequent_mask, target_mask
+from huggingface_hub import HfApi, hf_hub_download
+from safetensors.torch import load_file as load_safetensors
+from torch import nn
+from torch.utils.data import DataLoader, Dataset, DistributedSampler
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ def hf_upload(local_path: Path, remote_path: str, token: str | None) -> None:
             commit_message=f"sw2 checkpoint: {remote_path}",
         )
         print(f"[HF] Uploaded {remote_path} ({local_path.stat().st_size / 1e6:.2f} MB)", flush=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"[HF] Upload warning for {remote_path}: {exc}", flush=True)
 
 
@@ -249,7 +249,7 @@ def load_auto_avsr_base(tokens: list[str], ctc_weight: float = CTC_WEIGHT) -> E2
     raw = load_safetensors(ckpt_path)
     mapped = {}
     for k, v in raw.items():
-        nk = k[4:] if k.startswith("vsr.") else k
+        nk = k.removeprefix("vsr.")
         if nk.startswith("encoder.frontend."):
             nk = "frontend." + nk[len("encoder.frontend.") :]
         elif nk.startswith("encoder.embed.0."):
@@ -306,7 +306,7 @@ def apply_lora_to_auto_avsr(model: E2E, rank: int = LORA_RANK, alpha: float = LO
     )
     injected = []
     for module_name, module in list(model.named_modules()):
-        if not (module_name.startswith("encoder.encoders.") or module_name.startswith("decoder.decoders.")):
+        if not module_name.startswith(("encoder.encoders.", "decoder.decoders.")):
             continue
         for child_name, child in list(module.named_children()):
             if isinstance(child, nn.Linear) and child_name in target_suffixes:
@@ -559,7 +559,7 @@ def prepare_training_data(
                 train_items.append((str(out_file), ann["text"], tgt, "heard"))
             heard_added += 1
         print(f"[DATA] Added {heard_added} real silent webcam clips (x8 upsampled)", flush=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"[DATA] Heard silent clips optional skip: {exc}", flush=True)
 
     index_path.write_text(json.dumps({"train": train_items, "dev": dev_items}), encoding="utf-8")
@@ -579,7 +579,7 @@ def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
         # 1. 200+ WPM Speed Perturbation (40% prob): resample tempo 0.85x to 1.45x
         if random.random() < 0.40 and T >= 18:
             speed = random.uniform(0.85, 1.45)
-            new_t = max(12, min(220, int(round(T / speed))))
+            new_t = max(12, min(220, round(T / speed)))
             if new_t != T:
                 x = F.interpolate(
                     x.unsqueeze(0).unsqueeze(0),
@@ -828,6 +828,7 @@ def export_sw2_onnx(merged_model: E2E, out_dir: Path, token: str | None, tag: st
             "log_probs": {0: "time"},
         },
         opset_version=17,
+        dynamo=False,
     )
     quantize_dynamic(str(enc_fp32), str(enc_int8), weight_type=QuantType.QUInt8)
     enc_fp32.unlink(missing_ok=True)
@@ -851,6 +852,7 @@ def export_sw2_onnx(merged_model: E2E, out_dir: Path, token: str | None, tag: st
             "log_probs": {0: "batch"},
         },
         opset_version=17,
+        dynamo=False,
     )
     quantize_dynamic(str(dec_fp32), str(dec_int8), weight_type=QuantType.QUInt8)
     dec_fp32.unlink(missing_ok=True)
@@ -985,8 +987,8 @@ def main() -> None:
             )
             resume_file.write_bytes(Path(dl).read_bytes())
             print("[SW2] Downloaded existing checkpoint_latest.pt from HF Hub for resume!", flush=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SW2] No prior resume checkpoint on HF ({type(exc).__name__})", flush=True)
     barrier(world_size)
 
     if resume_file.exists():

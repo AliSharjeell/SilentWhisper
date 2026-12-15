@@ -346,7 +346,7 @@ def trainable_state_dict(model: nn.Module) -> dict[str, torch.Tensor]:
 def encode_video(model: E2E, crops_u8: np.ndarray, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     """Run visual frontend + Conformer encoder -> enc_feat [1, T, 768] and ctc_logp [T, V]."""
     x = (crops_u8.astype(np.float32) / 255.0 - 0.421) / 0.165
-    vid = torch.from_numpy(x)[None, None].to(device)  # [1, 1, T, 88, 88]
+    vid = torch.from_numpy(x)[None, :, None].to(device)  # [1, T, 1, 88, 88]
     with torch.amp.autocast("cuda", dtype=torch.float16, enabled=device.type == "cuda"):
         h = model.frontend(vid)
         h = model.proj_encoder(h)
@@ -653,9 +653,9 @@ def augment_video_tensor(frames_u8: np.ndarray, training: bool) -> torch.Tensor:
         sy, sx = (H - 88) // 2, (W - 88) // 2
         x = x[:, sy : sy + 88, sx : sx + 88]
 
-    # Standard Auto-AVSR normalization
+    # Standard Auto-AVSR normalization -> [T, 1, 88, 88] for Conv3dResNet
     x = (x - 0.421) / 0.165
-    return x.unsqueeze(0)  # [1, T, 88, 88]
+    return x.unsqueeze(1)  # [T, 1, 88, 88]
 
 
 class MouthClipDataset(Dataset):
@@ -671,18 +671,18 @@ class MouthClipDataset(Dataset):
         frames = np.load(path, allow_pickle=False)
         vid = augment_video_tensor(frames, self.training)
         # Ensure target never exceeds resampled frame count for CTC safety
-        if len(tgt) >= vid.size(1):
+        if len(tgt) >= vid.size(0):
             vid = augment_video_tensor(frames, False)
         return vid, torch.tensor(tgt, dtype=torch.long), label
 
 
 def collate_clips(batch):
     vids, tgts, labels = zip(*batch)
-    lengths = torch.tensor([v.size(1) for v in vids], dtype=torch.long)
+    lengths = torch.tensor([v.size(0) for v in vids], dtype=torch.long)
     max_t = int(lengths.max().item())
-    padded_vids = torch.zeros(len(vids), 1, max_t, 88, 88, dtype=torch.float32)
+    padded_vids = torch.zeros(len(vids), max_t, 1, 88, 88, dtype=torch.float32)
     for i, v in enumerate(vids):
-        padded_vids[i, :, : v.size(1)] = v
+        padded_vids[i, : v.size(0)] = v
     max_l = max(len(t) for t in tgts)
     padded_tgts = torch.full((len(tgts), max_l), -1, dtype=torch.long)
     for i, t in enumerate(tgts):
@@ -772,7 +772,8 @@ class EncoderCTCExport(nn.Module):
         self.ctc_lo = e2e.ctc.ctc_lo
 
     def forward(self, video: torch.Tensor):
-        h = self.frontend(video)
+        # External ONNX input matches lipreader/model.py: [1, 1, T, 88, 88]
+        h = self.frontend(video.transpose(1, 2))
         h = self.proj_encoder(h)
         enc, _ = self.encoder(h, None)
         log_probs = F.log_softmax(self.ctc_lo(enc), dim=-1).squeeze(0)

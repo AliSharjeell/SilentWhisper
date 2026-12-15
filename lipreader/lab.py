@@ -1,10 +1,12 @@
 """Internal SFT & Calibration Lab for Silent Whisper 2.
 
 Run: uv run python -m lipreader.lab
-Opens a local browser studio at http://127.0.0.1:8765 where you read curated
-prompts on your webcam, compare Script vs SW 2 Final vs Hybrid Beams vs CTC Raw
-in real time, and save exact 88x88 lip crops + metadata into .local/sft_lab/
-for decoder tuning and personal SFT fine-tuning.
+Opens a local browser studio at http://127.0.0.1:8765 with:
+- Multi-take recording per prompt (Silent and/or Faint Whisper Boost takes)
+- Live MediaPipe outer-lip, inner-lip, jawline landmarks + 88x88 crop inset preview
+- Side-by-side Script vs SW 2 Final vs CTC Raw vs Hybrid Beams vs Faint Whisper + WER
+- Saves exact 88x88 crops (.npy), landmarks (.npz), crop strips (.jpg), audio (.npy),
+  and report.json into .local/sft_lab/ for decoder tuning and personal SFT fine-tuning.
 """
 
 from __future__ import annotations
@@ -92,8 +94,53 @@ def compute_wer(reference: str, hypothesis: str) -> tuple[float, int, int]:
     return (round(100.0 * edits / len(ref), 1), edits, len(ref))
 
 
+def _draw_landmarks(vis: np.ndarray, mouth, orig_w: int, orig_h: int, energy: float):
+    """Draw mirrored outer lips, inner lips, jawline contour, and 88x88 crop inset."""
+    vh, vw = vis.shape[:2]
+
+    def to_vis(pts: np.ndarray) -> np.ndarray:
+        out = np.empty((len(pts), 2), dtype=np.int32)
+        out[:, 0] = np.round((1.0 - pts[:, 0] / orig_w) * vw).astype(np.int32)
+        out[:, 1] = np.round((pts[:, 1] / orig_h) * vh).astype(np.int32)
+        return out
+
+    if mouth.jaw_points is not None:
+        jaw_poly = to_vis(mouth.jaw_points)
+        cv2.polylines(vis, [jaw_poly], isClosed=False, color=(255, 190, 95), thickness=2, lineType=cv2.LINE_AA)
+        for px, py in jaw_poly:
+            cv2.circle(vis, (int(px), int(py)), 2, (255, 220, 140), -1, cv2.LINE_AA)
+
+    if mouth.outer_lip_points is not None:
+        outer = to_vis(mouth.outer_lip_points)
+        lip_color = (155, 240, 165) if energy >= 0.032 else (215, 236, 140)
+        cv2.polylines(vis, [outer], isClosed=True, color=lip_color, thickness=2, lineType=cv2.LINE_AA)
+
+    if mouth.inner_lip_points is not None:
+        inner = to_vis(mouth.inner_lip_points)
+        cv2.polylines(vis, [inner], isClosed=True, color=(120, 220, 255), thickness=1, lineType=cv2.LINE_AA)
+
+    # Inset showing the exact 88x88 grayscale mouth crop seen by the neural network
+    crop_bgr = cv2.cvtColor(cv2.resize(mouth.image, (112, 112), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
+    pad = 10
+    y1, y2 = vh - 112 - pad, vh - pad
+    x1, x2 = vw - 112 - pad, vw - pad
+    if y1 >= 0 and x1 >= 0:
+        vis[y1:y2, x1:x2] = crop_bgr
+        cv2.rectangle(vis, (x1 - 1, y1 - 1), (x2, y2), (140, 236, 217), 1)
+        cv2.putText(vis, "88x88 model view", (x1, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (140, 236, 217), 1, cv2.LINE_AA)
+
+
+def _save_crop_strip(crops: np.ndarray, dest) -> str:
+    """Save an 8-frame horizontal strip of the recorded 88x88 mouth crops for visual QA."""
+    n = len(crops)
+    idxs = np.linspace(0, n - 1, min(8, n)).round().astype(int)
+    strip = np.concatenate([crops[i] for i in idxs], axis=1)
+    cv2.imwrite(str(dest), strip)
+    return str(dest)
+
+
 class LabEngine:
-    """Thread-safe webcam capture, recording, and SW 2 diagnostic evaluation engine."""
+    """Thread-safe webcam capture, multi-take recording, and SW 2 diagnostic engine."""
 
     def __init__(self, camera_index: int = 0, faint_whisper: bool = False, microphone: str = ""):
         self.lock = threading.Lock()
@@ -101,6 +148,7 @@ class LabEngine:
         self.camera_index = camera_index
         self.faint_whisper = faint_whisper
         self.microphone = microphone
+        self.show_landmarks = True
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.session_dir = LAB_ROOT / f"session_{ts}"
@@ -120,13 +168,22 @@ class LabEngine:
         self.face_found: bool = False
         self.motion_energy: float = 0.0
         self.fps: float = 0.0
+        self.eye_distance: float = 0.0
 
         self.recording: bool = False
         self.record_prompt: dict[str, Any] | None = None
         self.record_crops: list[np.ndarray] = []
         self.record_energies: list[float] = []
+        self.record_lip_gaps: list[np.ndarray] = []
+        self.record_jaw_gaps: list[np.ndarray] = []
+        self.record_outer_lips: list[np.ndarray] = []
+        self.record_inner_lips: list[np.ndarray] = []
+        self.record_jaw_pts: list[np.ndarray] = []
+        self.record_eye_dists: list[float] = []
         self.record_started: float = 0.0
+
         self.samples: list[dict[str, Any]] = []
+        self._clip_counter: int = 0
         self._shapes_hist: list[np.ndarray] = []
         self._jaws_hist: list[np.ndarray] = []
         self._camera_dirty = threading.Event()
@@ -145,7 +202,14 @@ class LabEngine:
             if m.start():
                 self.mic = m
 
-    def configure(self, *, camera: int | None = None, faint_whisper: bool | None = None, microphone: str | None = None):
+    def configure(
+        self,
+        *,
+        camera: int | None = None,
+        faint_whisper: bool | None = None,
+        microphone: str | None = None,
+        show_landmarks: bool | None = None,
+    ):
         reopen_cam = False
         reopen_mic = False
         with self.lock:
@@ -158,6 +222,8 @@ class LabEngine:
             if microphone is not None and str(microphone) != self.microphone:
                 self.microphone = str(microphone)
                 reopen_mic = True
+            if show_landmarks is not None:
+                self.show_landmarks = bool(show_landmarks)
         if reopen_cam:
             self._camera_dirty.set()
         if reopen_mic:
@@ -196,6 +262,8 @@ class LabEngine:
         cap = None
         next_sample = time.perf_counter()
         frame_times: list[float] = []
+        last_mouth = None
+        last_energy = 0.0
         while not self.stop_event.is_set():
             if cap is None or self._camera_dirty.is_set():
                 self._camera_dirty.clear()
@@ -217,41 +285,69 @@ class LabEngine:
                 frame_times.pop(0)
             fps = (len(frame_times) - 1) / max(frame_times[-1] - frame_times[0], 1e-3) if len(frame_times) > 2 else 0.0
 
-            # Sample at 25 Hz for Tracker & recording
-            mouth = None
-            energy = 0.0
             if now >= next_sample:
                 next_sample = max(now + 1.0 / FPS, next_sample + 1.0 / FPS)
                 mouth = self.tracker.track(frame)
-                if mouth is not None:
-                    energy = self._compute_energy(mouth)
+                last_mouth = mouth
+                energy = self._compute_energy(mouth) if mouth is not None else 0.0
+                last_energy = energy
                 with self.lock:
                     self.face_found = mouth is not None
                     self.motion_energy = energy
                     self.fps = fps
+                    self.eye_distance = mouth.eye_distance if mouth is not None else 0.0
                     if self.recording:
                         if mouth is not None:
                             self.record_crops.append(mouth.image)
                             self.record_energies.append(energy)
+                            self.record_lip_gaps.append(mouth.shape.copy())
+                            self.record_jaw_gaps.append(
+                                mouth.jaw.copy() if mouth.jaw is not None else np.zeros(4, dtype=np.float32)
+                            )
+                            self.record_outer_lips.append(
+                                mouth.outer_lip_points.copy()
+                                if mouth.outer_lip_points is not None
+                                else np.zeros((20, 2), dtype=np.float32)
+                            )
+                            self.record_inner_lips.append(
+                                mouth.inner_lip_points.copy()
+                                if mouth.inner_lip_points is not None
+                                else np.zeros((20, 2), dtype=np.float32)
+                            )
+                            self.record_jaw_pts.append(
+                                mouth.jaw_points.copy()
+                                if mouth.jaw_points is not None
+                                else np.zeros((13, 2), dtype=np.float32)
+                            )
+                            self.record_eye_dists.append(mouth.eye_distance)
                         elif self.record_crops:
                             self.record_crops.append(self.record_crops[-1])
                             self.record_energies.append(0.0)
+                            self.record_lip_gaps.append(self.record_lip_gaps[-1])
+                            self.record_jaw_gaps.append(self.record_jaw_gaps[-1])
+                            self.record_outer_lips.append(self.record_outer_lips[-1])
+                            self.record_inner_lips.append(self.record_inner_lips[-1])
+                            self.record_jaw_pts.append(self.record_jaw_pts[-1])
+                            self.record_eye_dists.append(self.record_eye_dists[-1])
 
-            # Render mirrored preview with subtle reticle
+            h, w = frame.shape[:2]
             vis = cv2.flip(frame, 1)
-            h, w = vis.shape[:2]
             vis = cv2.resize(vis, (640, round(640 * h / w)))
-            vh, vw = vis.shape[:2]
-            if mouth is not None:
-                cx = int((1.0 - mouth.center[0] / w) * vw)
-                cy = int((mouth.center[1] / h) * vh)
-                color = (180, 236, 140) if energy >= 0.032 else (190, 190, 200)
-                cv2.circle(vis, (cx, cy), 14, color, 2, cv2.LINE_AA)
+            if last_mouth is not None:
+                if self.show_landmarks:
+                    _draw_landmarks(vis, last_mouth, w, h, last_energy)
+                else:
+                    vh, vw = vis.shape[:2]
+                    cx = int((1.0 - last_mouth.center[0] / w) * vw)
+                    cy = int((last_mouth.center[1] / h) * vh)
+                    color = (180, 236, 140) if last_energy >= 0.032 else (190, 190, 200)
+                    cv2.circle(vis, (cx, cy), 14, color, 2, cv2.LINE_AA)
             if self.recording:
                 cv2.circle(vis, (24, 24), 8, (70, 70, 250), -1, cv2.LINE_AA)
-                cv2.putText(vis, "REC", (38, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+                mode_tag = "REC · FAINT BOOST" if self.faint_whisper else "REC · SILENT"
+                cv2.putText(vis, mode_tag, (38, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
 
-            ok_enc, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 78])
+            ok_enc, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok_enc:
                 with self.lock:
                     self.latest_jpeg = jpg.tobytes()
@@ -263,10 +359,24 @@ class LabEngine:
         with self.lock:
             self.record_crops = []
             self.record_energies = []
+            self.record_lip_gaps = []
+            self.record_jaw_gaps = []
+            self.record_outer_lips = []
+            self.record_inner_lips = []
+            self.record_jaw_pts = []
+            self.record_eye_dists = []
             self.record_prompt = prompt
             self.record_started = time.perf_counter()
             self.recording = True
         return {"ok": True}
+
+    def delete_last_take(self) -> dict[str, Any]:
+        with self.lock:
+            if not self.samples:
+                return {"ok": False, "error": "No takes to delete."}
+            removed = self.samples.pop()
+        self._save_report()
+        return {"ok": True, "removed": removed["clipIndex"], "summary": self.summary()}
 
     def stop_and_evaluate(self) -> dict[str, Any]:
         with self.lock:
@@ -275,6 +385,12 @@ class LabEngine:
             self.recording = False
             crops_list = list(self.record_crops)
             energies = list(self.record_energies)
+            lip_gaps = list(self.record_lip_gaps)
+            jaw_gaps = list(self.record_jaw_gaps)
+            outer_lips = list(self.record_outer_lips)
+            inner_lips = list(self.record_inner_lips)
+            jaw_pts = list(self.record_jaw_pts)
+            eye_dists = list(self.record_eye_dists)
             prompt = dict(self.record_prompt or {"id": "custom", "category": "Custom", "text": ""})
             duration = max(0.05, time.perf_counter() - self.record_started)
             use_mic = self.faint_whisper and self.mic is not None
@@ -301,7 +417,6 @@ class LabEngine:
                 ctc_emissions += 1
             prev_id = tid_i
 
-        # Inspect raw hybrid beams (even if gated, so we see what Attention wanted!)
         raw_hyps = self.reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
 
         audio_hints: tuple[tuple[str, float], ...] = ()
@@ -316,7 +431,6 @@ class LabEngine:
                     bonus = max(0.25, min(1.2, 1.35 + faint_conf))
                     audio_hints = ((faint_text, bonus),)
 
-        # Run exact production Window.recognize()
         self.english.set_context("")
         pred = Window(crops, final=True, audio_hints=audio_hints, acoustics=acoustics).recognize(
             self.reader, self.english
@@ -328,18 +442,43 @@ class LabEngine:
         wer, edits, ref_words = compute_wer(target, final_pred)
         ctc_wer, _, _ = compute_wer(target, ctc_raw)
 
-        idx = len(self.samples) + 1
-        stem = f"clip_{idx:03d}_{re.sub(r'[^a-z0-9_]+', '_', str(prompt.get('id', 'custom')).lower())}"
+        prompt_id = str(prompt.get("id", "custom"))
+        with self.lock:
+            self._clip_counter += 1
+            idx = self._clip_counter
+            take_num = sum(1 for s in self.samples if s["id"] == prompt_id) + 1
+
+        safe_id = re.sub(r"[^a-z0-9_]+", "_", prompt_id.lower())
+        mode_slug = "fw" if use_mic else "silent"
+        stem = f"clip_{idx:03d}_{safe_id}_take{take_num}_{mode_slug}"
         crops_path = self.session_dir / f"{stem}.npy"
         np.save(crops_path, crops)
+
+        landmarks_path = self.session_dir / f"{stem}_landmarks.npz"
+        np.savez_compressed(
+            landmarks_path,
+            lip_gaps=np.stack(lip_gaps),
+            jaw_gaps=np.stack(jaw_gaps),
+            outer_lips=np.stack(outer_lips),
+            inner_lips=np.stack(inner_lips),
+            jaw_points=np.stack(jaw_pts),
+            eye_distance=np.asarray(eye_dists, dtype=np.float32),
+            energies=np.asarray(energies, dtype=np.float32),
+        )
+        strip_path = _save_crop_strip(crops, self.session_dir / f"{stem}_strip.jpg")
+
         audio_path = None
         if pcm is not None and pcm.size > 0:
             audio_path = self.session_dir / f"{stem}_audio.npy"
             np.save(audio_path, pcm.astype(np.float32))
 
+        lip_arr = np.stack(lip_gaps)
+        jaw_arr = np.stack(jaw_gaps)
         record = {
             "clipIndex": idx,
-            "id": prompt.get("id", f"custom_{idx}"),
+            "take": take_num,
+            "mode": "faint_whisper" if use_mic else "silent",
+            "id": prompt_id,
             "category": prompt.get("category", "Custom"),
             "target": target,
             "finalPred": final_pred,
@@ -361,8 +500,15 @@ class LabEngine:
                 "minBlankProb": round(float(blank_probs.min()), 4),
                 "maxMotionEnergy": round(float(max(energies)) if energies else 0.0, 4),
                 "meanMotionEnergy": round(float(np.mean(energies)) if energies else 0.0, 4),
+                "meanEyeDistPx": round(float(np.mean(eye_dists)) if eye_dists else 0.0, 1),
+                "lipApertureRange": round(float(np.ptp(lip_arr[:, 0])), 4),
+                "jawDropRange": round(float(np.ptp(jaw_arr[:, 0])), 4),
+                "cropMean": round(float(crops.mean()), 1),
+                "cropStd": round(float(crops.std()), 1),
             },
             "cropsFile": str(crops_path),
+            "landmarksFile": str(landmarks_path),
+            "stripFile": strip_path,
             "audioFile": str(audio_path) if audio_path else None,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
         }
@@ -371,30 +517,45 @@ class LabEngine:
         meta_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
         with self.lock:
-            # Replace prior attempt of the same prompt id if re-recorded
-            self.samples = [s for s in self.samples if s["id"] != record["id"]]
             self.samples.append(record)
         self._save_report()
         return {"ok": True, "sample": record, "summary": self.summary()}
 
+    def _mode_wer(self, subset: list[dict[str, Any]]) -> tuple[float | None, int, int]:
+        speech = [s for s in subset if s["refWords"] > 0]
+        total_ref = sum(s["refWords"] for s in speech)
+        total_edits = sum(s["edits"] for s in speech)
+        if total_ref == 0:
+            return None, 0, 0
+        exact = sum(1 for s in speech if s["edits"] == 0)
+        return round(100.0 * total_edits / total_ref, 1), exact, len(speech)
+
     def summary(self) -> dict[str, Any]:
         with self.lock:
             samples = list(self.samples)
-        speech = [s for s in samples if s["refWords"] > 0]
+        all_wer, exact, speech_n = self._mode_wer(samples)
+        sil_wer, sil_exact, sil_n = self._mode_wer([s for s in samples if s["mode"] == "silent"])
+        fw_wer, fw_exact, fw_n = self._mode_wer([s for s in samples if s["mode"] == "faint_whisper"])
         silence = [s for s in samples if s["refWords"] == 0]
-        total_ref = sum(s["refWords"] for s in speech)
-        total_edits = sum(s["edits"] for s in speech)
-        overall_wer = round(100.0 * total_edits / total_ref, 1) if total_ref > 0 else 0.0
-        exact = sum(1 for s in speech if s["edits"] == 0)
         hallucinations = sum(1 for s in silence if bool(s["finalPred"].strip()))
+        take_counts: dict[str, int] = {}
+        for s in samples:
+            take_counts[s["id"]] = take_counts.get(s["id"], 0) + 1
         return {
             "sessionDir": str(self.session_dir),
             "totalRecorded": len(samples),
-            "speechRecorded": len(speech),
+            "speechRecorded": speech_n,
             "silenceRecorded": len(silence),
-            "overallWer": overall_wer,
+            "overallWer": all_wer if all_wer is not None else 0.0,
             "exactMatches": exact,
+            "silentWer": sil_wer,
+            "silentExact": sil_exact,
+            "silentCount": sil_n,
+            "faintWer": fw_wer,
+            "faintExact": fw_exact,
+            "faintCount": fw_n,
             "silenceHallucinations": hallucinations,
+            "takeCounts": take_counts,
         }
 
     def _save_report(self):
@@ -431,51 +592,59 @@ HTML_PAGE = """<!doctype html>
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
-  header { display: flex; align-items: center; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
-  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--wash); color: var(--accent); border: 1px solid var(--line); }
-  .controls { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
-  select, input[type=text] { background: var(--wash); color: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font-size: 13px; }
+  .controls { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  select, input[type=text] { background: var(--wash); color: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font-size: 13px; max-width: 240px; }
   label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); }
-  main { max-width: 1240px; margin: 0 auto; padding: 20px 24px 40px; display: grid; grid-template-columns: 440px 1fr; gap: 22px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 18px 22px 40px; display: grid; grid-template-columns: 450px 1fr; gap: 20px; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
   .cam-wrap { position: relative; border-radius: 14px; overflow: hidden; background: #000; aspect-ratio: 16/9; }
   .cam-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .cam-meta { display: flex; justify-content: space-between; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
   .energy-bar { height: 6px; border-radius: 99px; background: var(--wash); margin-top: 8px; overflow: hidden; }
   .energy-fill { height: 100%; background: var(--accent); width: 0%; transition: width .08s linear; }
+  .legend { display: flex; gap: 12px; margin-top: 10px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+  .legend span::before { content: "● "; }
+  .leg-lip::before { color: #9bf0a5; } .leg-in::before { color: #78dcff; } .leg-jaw::before { color: #ffbe5f; }
+  .prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .prompt-cat { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
-  .prompt-text { font-size: 28px; font-weight: 650; margin: 8px 0 6px; line-height: 1.25; }
+  .take-badge { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--wash); color: var(--ink); border: 1px solid var(--line); }
+  .prompt-text { font-size: 27px; font-weight: 650; margin: 8px 0 6px; line-height: 1.25; }
   .prompt-note { font-size: 13px; color: var(--warn); margin-bottom: 12px; }
-  .btn-row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
-  button { cursor: pointer; border: 1px solid var(--line); background: var(--wash); color: var(--ink); border-radius: 11px; padding: 10px 16px; font-size: 14px; font-weight: 550; }
+  .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--wash); color: var(--ink); border-radius: 11px; padding: 9px 14px; font-size: 13.5px; font-weight: 550; }
   button.primary { background: var(--accent); color: #08201b; border-color: transparent; }
   button.recording { background: var(--bad); color: #1f0404; border-color: transparent; }
   button:disabled { opacity: .45; cursor: default; }
-  .compare { margin-top: 16px; display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: var(--wash); border: 1px solid var(--line); }
-  .cmp-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
-  .cmp-row span { color: var(--muted); min-width: 120px; }
+  .compare { margin-top: 14px; display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--wash); border: 1px solid var(--line); }
+  .cmp-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+  .cmp-row span { color: var(--muted); min-width: 118px; }
   .cmp-row strong { text-align: right; word-break: break-word; }
   .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
-  .stat { background: var(--wash); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
-  .stat small { display: block; color: var(--muted); font-size: 11.5px; }
-  .stat strong { font-size: 20px; }
-  .custom-row { display: flex; gap: 8px; margin-top: 14px; }
-  .custom-row input { flex: 1; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
+  .stat { background: var(--wash); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; }
+  .stat small { display: block; color: var(--muted); font-size: 11px; }
+  .stat strong { font-size: 18px; }
+  .custom-row { display: flex; gap: 8px; margin-top: 12px; }
+  .custom-row input { flex: 1; max-width: none; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
-  .beams { font-size: 12px; color: var(--muted); }
-  .path-note { font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
+  .mode-tag { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: var(--wash); border: 1px solid var(--line); white-space: nowrap; }
+  .mode-fw { color: var(--accent); }
+  .beams { font-size: 11.5px; color: var(--muted); }
+  .path-note { font-size: 11.5px; color: var(--muted); margin-top: 10px; word-break: break-all; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Silent Whisper 2 · Internal SFT &amp; Calibration Lab</h1>
-  <span class="pill" id="progressPill">0 / 20</span>
+  <h1>Silent Whisper 2 · SFT &amp; Calibration Lab</h1>
+  <span class="pill" id="progressPill">1 / 20</span>
   <div class="controls">
     <select id="camSelect" title="Camera"></select>
+    <label class="chk"><input type="checkbox" id="lmToggle" checked/> Landmarks</label>
     <label class="chk"><input type="checkbox" id="fwToggle"/> Faint Whisper Boost</label>
     <select id="micSelect" title="Microphone"></select>
   </div>
@@ -488,29 +657,40 @@ HTML_PAGE = """<!doctype html>
       <span id="fpsLabel">0 fps</span>
     </div>
     <div class="energy-bar"><div class="energy-fill" id="energyFill"></div></div>
-    <div class="path-note" id="sessionPath">Saving clips locally…</div>
+    <div class="legend">
+      <span class="leg-lip">Outer lips</span>
+      <span class="leg-in">Inner lips</span>
+      <span class="leg-jaw">Jawline</span>
+      <span>Bottom-right: exact 88×88 crop</span>
+    </div>
+    <div class="path-note" id="sessionPath">Saving clips, landmarks &amp; crops locally…</div>
   </section>
 
   <section class="card">
     <div class="stats-grid">
-      <div class="stat"><small>Recorded</small><strong id="statCount">0</strong></div>
-      <div class="stat"><small>Live WER</small><strong id="statWer">—</strong></div>
-      <div class="stat"><small>Exact Clips</small><strong id="statExact">0</strong></div>
+      <div class="stat"><small>Takes</small><strong id="statCount">0</strong></div>
+      <div class="stat"><small>Silent WER</small><strong id="statSilentWer">—</strong></div>
+      <div class="stat"><small>Faint Boost WER</small><strong id="statFwWer">—</strong></div>
+      <div class="stat"><small>Exact Takes</small><strong id="statExact">0</strong></div>
       <div class="stat"><small>Silence Halluc.</small><strong id="statHalluc">0</strong></div>
     </div>
 
-    <div class="prompt-cat" id="promptCat">Short</div>
+    <div class="prompt-head">
+      <div class="prompt-cat" id="promptCat">Short</div>
+      <span class="take-badge" id="takeBadge">0 takes</span>
+    </div>
     <div class="prompt-text" id="promptText">hello</div>
     <div class="prompt-note" id="promptNote"></div>
 
     <div class="btn-row">
-      <button id="recBtn" class="primary">Start Recording (Space)</button>
+      <button id="recBtn" class="primary">Start Take (Space)</button>
       <button id="prevBtn">← Prev</button>
       <button id="nextBtn">Next →</button>
+      <button id="undoBtn" title="Remove last recorded take">Undo last take</button>
     </div>
 
     <div class="custom-row">
-      <input id="customInput" type="text" placeholder="Or type any custom sentence to test &amp; press Add…"/>
+      <input id="customInput" type="text" placeholder="Type any custom phrase to record multiple takes…"/>
       <button id="customBtn">Use custom</button>
     </div>
 
@@ -520,11 +700,11 @@ HTML_PAGE = """<!doctype html>
       <div class="cmp-row"><span>CTC Raw Saw</span><strong id="cmpCtc"></strong></div>
       <div class="cmp-row" id="cmpFwRow" style="display:none"><span>Faint Whisper</span><strong id="cmpFw"></strong></div>
       <div class="cmp-row"><span>Hybrid Beams</span><strong class="beams" id="cmpBeams"></strong></div>
-      <div class="cmp-row"><span>WER / Stats</span><strong id="cmpStats"></strong></div>
+      <div class="cmp-row"><span>WER / Landmarks</span><strong id="cmpStats"></strong></div>
     </div>
 
     <table>
-      <thead><tr><th>#</th><th>Script</th><th>SW 2 Output</th><th>CTC</th><th>WER</th></tr></thead>
+      <thead><tr><th>#</th><th>Mode</th><th>Script</th><th>SW 2 Output</th><th>CTC</th><th>WER</th></tr></thead>
       <tbody id="historyBody"></tbody>
     </table>
   </section>
@@ -533,6 +713,7 @@ HTML_PAGE = """<!doctype html>
 let prompts = [];
 let idx = 0;
 let recording = false;
+let takeCounts = {};
 
 async function api(path, body) {
   const res = await fetch(path, body ? {
@@ -543,18 +724,24 @@ async function api(path, body) {
 
 function renderPrompt() {
   const p = prompts[idx] || { id: "done", category: "Done", text: "All prompts done!" };
+  const n = takeCounts[p.id] || 0;
   document.getElementById("promptCat").textContent = `${p.category} · Prompt ${idx + 1} of ${prompts.length}`;
+  document.getElementById("takeBadge").textContent = `${n} ${n === 1 ? "take" : "takes"}`;
   document.getElementById("promptText").textContent = p.text ? `"${p.text}"` : "[ SILENT / DO NOT SPEAK ]";
-  document.getElementById("promptNote").textContent = p.note || "Press Space, mouth the phrase naturally, then press Space again to stop.";
+  document.getElementById("promptNote").textContent =
+    p.note || "Press Space to record a take. Record multiple takes (or toggle Faint Whisper Boost) on the same prompt!";
   document.getElementById("progressPill").textContent = `${idx + 1} / ${prompts.length}`;
 }
 
 function renderSummary(s) {
+  takeCounts = s.takeCounts || {};
   document.getElementById("statCount").textContent = s.totalRecorded;
-  document.getElementById("statWer").textContent = s.speechRecorded ? `${s.overallWer}%` : "—";
+  document.getElementById("statSilentWer").textContent = s.silentCount ? `${s.silentWer}%` : "—";
+  document.getElementById("statFwWer").textContent = s.faintCount ? `${s.faintWer}%` : "—";
   document.getElementById("statExact").textContent = `${s.exactMatches}/${s.speechRecorded}`;
   document.getElementById("statHalluc").textContent = s.silenceHallucinations;
   document.getElementById("sessionPath").textContent = `Saved locally: ${s.sessionDir}`;
+  renderPrompt();
 }
 
 function renderHistory(samples) {
@@ -563,7 +750,10 @@ function renderHistory(samples) {
   for (const s of [...samples].reverse()) {
     const tr = document.createElement("tr");
     const cls = s.wer === 0 ? "good" : s.wer <= 35 ? "warn" : "bad";
-    tr.innerHTML = `<td>${s.clipIndex}</td><td>${s.target || "<i>(silence)</i>"}</td>` +
+    const modeLabel = s.mode === "faint_whisper"
+      ? `<span class="mode-tag mode-fw">Boost #${s.take}</span>`
+      : `<span class="mode-tag">Silent #${s.take}</span>`;
+    tr.innerHTML = `<td>${s.clipIndex}</td><td>${modeLabel}</td><td>${s.target || "<i>(silence)</i>"}</td>` +
       `<td>${s.finalPred || "<i>(empty)</i>"}</td><td>${s.ctcRaw || "<i>(empty)</i>"}</td>` +
       `<td class="${cls}"><b>${s.wer}%</b></td>`;
     body.appendChild(tr);
@@ -590,7 +780,7 @@ function renderSample(sample) {
     (sample.hybridBeams || []).map(b => `${b.text} (${b.score})`).join("  |  ") || "(gated empty)";
   const d = sample.diagnostics;
   document.getElementById("cmpStats").textContent =
-    `WER ${sample.wer}% · ${d.nFrames}f (${d.durationSec}s) · CTC em=${d.ctcEmissions} · blank=${d.meanBlankProb} · motion=${d.maxMotionEnergy} · ${d.decodeMs} ms`;
+    `Take #${sample.take} · WER ${sample.wer}% · ${d.nFrames}f (${d.durationSec}s) · lipΔ=${d.lipApertureRange} jawΔ=${d.jawDropRange} · eye=${d.meanEyeDistPx}px · ${d.decodeMs} ms`;
 }
 
 async function toggleRecord() {
@@ -607,7 +797,7 @@ async function toggleRecord() {
     btn.className = "";
     const res = await api("/api/stop", {});
     btn.disabled = false;
-    btn.textContent = "Start Recording (Space)";
+    btn.textContent = "Start Take (Space)";
     btn.className = "primary";
     if (res.ok) {
       renderSample(res.sample);
@@ -623,6 +813,15 @@ async function toggleRecord() {
 document.getElementById("recBtn").onclick = toggleRecord;
 document.getElementById("prevBtn").onclick = () => { idx = Math.max(0, idx - 1); renderPrompt(); };
 document.getElementById("nextBtn").onclick = () => { idx = Math.min(prompts.length - 1, idx + 1); renderPrompt(); };
+document.getElementById("undoBtn").onclick = async () => {
+  if (recording) return;
+  const res = await api("/api/undo", {});
+  if (res.ok) {
+    renderSummary(res.summary);
+    const st = await api("/api/state");
+    renderHistory(st.samples);
+  }
+};
 document.getElementById("customBtn").onclick = () => {
   const val = document.getElementById("customInput").value.trim();
   if (!val) return;
@@ -646,7 +845,6 @@ window.addEventListener("keydown", e => {
 async function init() {
   const st = await api("/api/state");
   prompts = st.prompts;
-  renderPrompt();
   renderSummary(st.summary);
   renderHistory(st.samples);
 
@@ -662,6 +860,10 @@ async function init() {
     st.devices.microphones.map(m => `<option value="${m.name}">${m.name}</option>`).join("");
   micSel.onchange = () => api("/api/config", { microphone: micSel.value });
 
+  const lm = document.getElementById("lmToggle");
+  lm.checked = !!st.showLandmarks;
+  lm.onchange = () => api("/api/config", { showLandmarks: lm.checked });
+
   const fw = document.getElementById("fwToggle");
   fw.checked = !!st.faintWhisper;
   fw.onchange = () => api("/api/config", { faintWhisper: fw.checked });
@@ -669,7 +871,9 @@ async function init() {
   setInterval(async () => {
     try {
       const m = await api("/api/telemetry");
-      document.getElementById("faceStatus").textContent = m.faceFound ? "Face & lips locked" : "Position face in view";
+      document.getElementById("faceStatus").textContent = m.faceFound
+        ? `Face locked · eye ${Math.round(m.eyeDistance)}px`
+        : "Position face in view";
       document.getElementById("fpsLabel").textContent = `${Math.round(m.fps)} fps · motion ${m.motionEnergy.toFixed(3)}`;
       document.getElementById("energyFill").style.width = `${Math.min(100, Math.round(m.motionEnergy * 1200))}%`;
     } catch {}
@@ -733,6 +937,7 @@ def make_handler(engine: LabEngine):
                     samples = list(engine.samples)
                     cam = engine.camera_index
                     fw = engine.faint_whisper
+                    lm = engine.show_landmarks
                 self._send_json(
                     {
                         "prompts": DEFAULT_PROMPTS,
@@ -741,6 +946,7 @@ def make_handler(engine: LabEngine):
                         "devices": list_devices(),
                         "camera": cam,
                         "faintWhisper": fw,
+                        "showLandmarks": lm,
                     }
                 )
                 return
@@ -751,6 +957,7 @@ def make_handler(engine: LabEngine):
                         "faceFound": engine.face_found,
                         "motionEnergy": engine.motion_energy,
                         "fps": engine.fps,
+                        "eyeDistance": engine.eye_distance,
                         "recording": engine.recording,
                     }
                 self._send_json(payload)
@@ -772,11 +979,15 @@ def make_handler(engine: LabEngine):
             if self.path == "/api/stop":
                 self._send_json(engine.stop_and_evaluate())
                 return
+            if self.path == "/api/undo":
+                self._send_json(engine.delete_last_take())
+                return
             if self.path == "/api/config":
                 engine.configure(
                     camera=data.get("camera"),
                     faint_whisper=data.get("faintWhisper"),
                     microphone=data.get("microphone"),
+                    show_landmarks=data.get("showLandmarks"),
                 )
                 self._send_json({"ok": True})
                 return

@@ -183,9 +183,9 @@ class AttentionDecoder:
         ctc_log_probs: np.ndarray | None = None,
         *,
         beam_size: int = 4,
-        ctc_weight: float = 0.10,
+        ctc_weight: float = 0.25,
         max_len_ratio: float = 0.45,
-        length_penalty: float = 0.65,
+        length_penalty: float = 0.0,
         pre_beam_factor: int = 4,
     ) -> list[Hypothesis]:
         """Joint Hybrid CTC + Attention beam search with step-by-step CTC prefix scoring."""

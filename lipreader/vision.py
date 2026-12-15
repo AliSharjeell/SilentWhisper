@@ -14,6 +14,8 @@ from .model import SIDE
 LIP_GAPS = ((13, 14), (61, 291), (0, 17), (82, 87), (312, 317))
 JAW_GAPS = ((2, 152), (172, 397), (17, 152), (168, 152))
 JAW_CONTOUR = (172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397)
+OUTER_LIP_CONTOUR = (61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146)
+INNER_LIP_CONTOUR = (78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95)
 
 
 @dataclass
@@ -24,6 +26,8 @@ class Mouth:
     eye_distance: float
     jaw: np.ndarray | None = None
     jaw_points: np.ndarray | None = None
+    outer_lip_points: np.ndarray | None = None
+    inner_lip_points: np.ndarray | None = None
 
 
 def normalize_lighting(gray: np.ndarray) -> np.ndarray:
@@ -103,4 +107,15 @@ class Tracker:
             dtype=np.float32,
         )
         jaw_pts = points[list(JAW_CONTOUR)].astype(np.float32)
-        return Mouth(gray, shape, tuple(center), float(distance), jaw=jaw, jaw_points=jaw_pts)
+        outer_lip_pts = points[list(OUTER_LIP_CONTOUR)].astype(np.float32)
+        inner_lip_pts = points[list(INNER_LIP_CONTOUR)].astype(np.float32)
+        return Mouth(
+            gray,
+            shape,
+            tuple(center),
+            float(distance),
+            jaw=jaw,
+            jaw_points=jaw_pts,
+            outer_lip_points=outer_lip_pts,
+            inner_lip_points=inner_lip_pts,
+        )

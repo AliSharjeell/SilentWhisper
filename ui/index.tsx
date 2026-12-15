@@ -12,6 +12,7 @@ import { Settings, Keys, Recorder, Theme } from "./Settings"
 import { Onboarding } from "./Onboarding"
 import { Studio } from "./Studio"
 import { Notch } from "./Notch"
+import logoUrl from "../docs/logo.png"
 import "./style.css"
 
 const pages = [
@@ -31,7 +32,10 @@ function App() {
   return <div className="shell">
     <aside>
       <div className="sidebar">
-        <div data-tauri-drag-region className="brand">Silent Whisper</div>
+        <div data-tauri-drag-region className="brand">
+          <img className="brand-logo" src={logoUrl} alt="" width={26} height={26}/>
+          Silent Whisper
+        </div>
         <nav>{pages.map(({label,icon:Icon}, i) =>
           <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}

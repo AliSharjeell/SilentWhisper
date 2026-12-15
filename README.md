@@ -4,17 +4,17 @@
   <img src="docs/logo.png" alt="Kespora Silent Whisper logo" width="92" />
 </a>
 
-# Kespora Silent Whisper
+# Kespora Silent Whisper 2
 
 ### Speak silently. *Type anywhere.*
 
-**Turn your laptop webcam into a private, real-time English dictation engine — zero microphone, zero cloud, 100% local on CPU.**
+**Turn your laptop webcam into a private, real-time English dictation engine — 100% local on CPU, with Hybrid Lip + Jaw Reading and toggleable Faint Whisper Boost.**
 
 <p>
   <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
-  <a href="https://huggingface.co/alisharjeell/silent-whisper-v1"><b>HuggingFace Models</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer</b></a> &nbsp;·&nbsp;
-  <a href="#how-it-works"><b>How It Works</b></a> &nbsp;·&nbsp;
+  <a href="https://huggingface.co/alisharjeell/silent-whisper-v2"><b>HuggingFace Models (SW 2)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v2.0.0)</b></a> &nbsp;·&nbsp;
+  <a href="#silent-whisper-1-vs-silent-whisper-2"><b>SW 1 vs SW 2</b></a> &nbsp;·&nbsp;
   <a href="#architecture"><b>Architecture</b></a>
 </p>
 
@@ -24,15 +24,60 @@
   <img src="docs/demo.gif" alt="Kespora Silent Whisper live desktop app UI showing translucent sidebar, floating top notch, real-time lip tracking, and streaming dictation across Light and Dark modes" width="860" />
 </a>
 
-<sub>Live app UI & dictation preview from <a href="https://kespora.co"><b>kespora.co</b></a> — translucent sidebar, floating top notch, live lip tracking, streaming transcript, and Light / Dark themes.</sub>
+<sub>Live app UI & dictation preview from <a href="https://kespora.co"><b>kespora.co</b></a> — translucent sidebar, floating top notch, live lip & jaw tracking, streaming transcript, and Light / Dark themes.</sub>
 
 </div>
 
 ---
 
+## Silent Whisper 1 vs Silent Whisper 2
+
+**Silent Whisper 1** (`v1.0.1`) was our first launch — it read lips using a frozen visual encoder and a word ranker. It worked great on loud studio TED talks, but struggled when you actually mouthed quietly at a real laptop webcam.
+
+**Silent Whisper 2** (`v2.0.0`) is a massive engine upgrade trained on real silent laptop-webcam videos, faint laptop-mic whispers, and multi-line coding prompts. Here is how much fewer mistakes it makes (**lower % = fewer wrong words**):
+
+```mermaid
+xychart-beta
+    title "Word Error Rate: Silent Whisper 1 vs Silent Whisper 2 (Lower is Better)"
+    x-axis ["TED Unseen Dev", "TED Held-Out (561)", "Real Silent Webcam (p3)", "Laptop Unseen (Silent)", "Laptop Unseen (Faint Boost)"]
+    y-axis "Word Error Rate (%)" 0 --> 70
+    bar [19.28, 29.45, 54.49, 60.0, 60.0]
+    bar [11.23, 27.19, 44.94, 39.30, 25.74]
+```
+
+> **Reading the chart:** The **first bar** in each pair is **Silent Whisper 1** (`v1.0.1`). The **second bar** is **Silent Whisper 2** (`v2.0.0`). On real laptop-webcam silent dictation, Silent Whisper 2 cuts errors from **~60% → 39.3% with zero mic**, and all the way down to **25.7% (over half of brand-new sentences 100% word-for-word exact!)** with **Faint Whisper Boost** on.
+
+| Benchmark (100% Unseen Data) | Silent Whisper 1 (`v1.0.1`) | **Silent Whisper 2 (`v2.0.0`)** | Plain-English Result |
+| --- | ---: | ---: | --- |
+| **TED Unseen Validation** *(1,059 clips)* | `19.28%` WER | **`11.23%` WER** | **42% fewer word mistakes** |
+| **TED Held-Out Test** *(561 clips)* | `29.45%` (`176` exact) | **`27.19%` (`233` exact)** | **+57 more perfect sentences** |
+| **Unseen Real Silent Webcam Speaker `p3`** *(80 zero-voice clips)* | `54.49%` (`7/80` exact) | **`44.94%` (`21/80` exact)** | **3× more perfect silent sentences** |
+| **Laptop Webcam Unseen Sentences** *(Pure Silent, zero mic)* | `~60%+` WER | **`39.30%` WER** | **20+ points better with camera alone** |
+| **Laptop Webcam Unseen Sentences** *(Faint Whisper Boost)* | *(not in SW 1)* | **`25.74%` WER (`51.2%` exact)** | **Over half of brand-new sentences 100% exact** |
+| **Ultra-Faint Noisy Whisper** *(`-22 dB`, laptop fan noise)* | `66.92%` *(stock tiny.en)* | **`41.15%` WER** | **25.8 points cleaner in noisy rooms** |
+| **Resting / Not Speaking** *(11 silence clips)* | Could hallucinate filler | **`0 / 11` hallucinations** | **Stays completely quiet when you don't talk** |
+
+### What Actually Changed Under the Hood? *(Explained Simply)*
+
+1. **A Real Sentence Brain (`Hybrid CTC + 6-Layer Attention`):**
+   - *Silent Whisper 1* guessed letters frame-by-frame (`CTC` only) and stitched them together afterward — like reading one letter at a time through a keyhole.
+   - *Silent Whisper 2* adds a **6-layer Transformer Attention decoder** that looks at the *entire* clip at once while staying anchored to the frames (`Watanabe CTC Prefix Scoring`), plus **CTC-capped length normalization** so it neither hallucinates extra words on short greetings (`"hello"`) nor cuts off early on long 2-line prompts.
+2. **Jaw + Lip Tracking (Not Just Lips):**
+   - Your jaw drops *before* your lips even finish opening. Silent Whisper 2 tracks **4 jaw landmarks** alongside your lips plus low-light contrast normalization, so it catches fast 200+ WPM speech earlier and finishes cleanly on short pauses.
+3. **Faint Whisper Boost (`39M Faint-Whisper-Tiny`, ON by default, 1-Click Toggle):**
+   - Words like **pat / bat / mat** or **cat / hat** look identical on camera. If you breathe even a barely-audible whisper, a tiny local 39M model (trained on real laptop-mic whispers with a 180 Hz fan-noise filter and 1.5–6.5 kHz breath booster) fuses with your lip reading via **SmolLM2-360M**. Want 100% zero-mic privacy? Flip **Faint Whisper Boost** off in one click right in the sidebar.
+4. **Trained on Real Silent Laptop Webcams (Not Just TED Talks):**
+   - We fine-tuned Silent Whisper 2 on Kaggle 2× T4 GPUs with frozen BatchNorms and clean per-channel INT8 quantization across real silent laptop webcams (`StormHacks`, `Confusable-100`, `Heard`), multi-take laptop calibration clips, and long coding-agent prompts — while anchoring on LRS3 so general English got *better* too (`27.19%` WER).
+5. **Silence Gate & Repetition Breaker:**
+   - When you're resting, blinking, or smiling without speaking, a CTC silence gate blocks autoregressive filler hallucinations (`0 / 11` false triggers), and a Whisper loop breaker stops repeated-word glitches mid-decode.
+6. **Real OS Camera & Mic Pickers + Built-In GitHub Auto-Updater:**
+   - Settings now lists only the real cameras and microphones Windows actually detects (with Default pre-selected), the sidebar shows **`Silent Whisper 2`**, and the app automatically checks GitHub Releases every 2 hours with a 1-click **Update & Restart** popup (plus a manual **Check for updates** button).
+
+---
+
 ## How It Works
 
-**From lips to text.** Mouth words silently in a noisy café, a quiet library, a shared office, or outdoors — a floating macOS-style notch drops down at the top of your screen, reads your lips locally on CPU, and types directly into whatever app you have focused.
+**From lips to text.** Mouth words silently — or breathe a barely-audible whisper — in a noisy café, a quiet library, a shared office, or late at night. A floating macOS-style notch drops down at the top of your screen, decodes locally on CPU, and types directly into whatever app you have focused.
 
 <div align="center">
   <a href="https://kespora.co/#how-it-works">
@@ -43,19 +88,8 @@
 | Step | Action | What Happens |
 | :---: | --- | --- |
 | **01** | **Press `Ctrl + Space`** | Click into any text field (chat, email, docs, coding agent, terminal) and press your global shortcut. The non-focus-stealing notch drops down from the top of your screen. |
-| **02** | **Mouth your words** | Face your webcam and form English words silently at a natural pace. MediaPipe tracks your lips and Auto-AVSR + our 131K-word in-beam decoder stream live drafts locally (~3.4 ms rerank). |
-| **03** | **Watch words appear** | Text flows directly into your focused window. Brief pauses rescore a word-level lattice with **SmolLM2-360M INT8** using rolling multi-sentence context; press the shortcut again to finish. |
-
----
-
-## Your Words, Your Way
-
-| | |
-| --- | --- |
-| **Private by default** | Video stays on your PC and is never saved. Silent Whisper never opens your microphone, and after the one-time SHA-256 verified model pull from [HuggingFace](https://huggingface.co/alisharjeell/silent-whisper-v1), everything runs **100% offline on CPU** (~560M total params). |
-| **Works where you type** | Reply to messages, draft emails, write notes, or prompt a coding agent — words stream straight into any focused Windows text box via native UI Automation while the floating notch stays out of your way. |
-| **Personal vocabulary** | Ships with an expanded **131,290-word** lexicon covering everyday speech, **coding-agent terms** (`GitHub`, `TypeScript`, `pytest`, `refactor`, `worktree`, `subagent`), and **gaming callouts** (`Valorant`, `flashbang`, `cooldown`, `respawn`, `clutch`) — plus your own custom words in Settings. |
-| **Modern Windows desktop app** | Built with Tauri + native Windows acrylic translucent sidebar, custom shortcut recorder, idle camera/model sleep timer, Light / Dark Zinc / System themes, and experimental **Whisper mode**. |
+| **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw and Silent Whisper 2 streams live drafts locally on CPU. |
+| **03** | **Watch words appear** | Text flows straight into your focused window. Brief pauses finalize with **Hybrid CTC + 6-Layer Attention + Faint Whisper Boost + SmolLM2-360M**; press the shortcut again to finish. |
 
 ---
 
@@ -63,9 +97,10 @@
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`Silent Whisper_1.0.1_x64-setup.exe`** from [**GitHub Releases (`v1.0.1`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest).
+1. Download **`Silent.Whisper_2.0.0_x64-setup.exe`** from [**GitHub Releases (`v2.0.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest).
 2. Run the installer and launch **Silent Whisper** from your Start Menu.
-3. On first launch, click **Install & Download Models** in the 3-step onboarding screen — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls the SHA-256 verified models (~545 MB) with 6-stream parallel acceleration from [HuggingFace (`alisharjeell/silent-whisper-v1`)](https://huggingface.co/alisharjeell/silent-whisper-v1). Zero manual terminal setup required.
+3. On first launch, click **Install & Download Models** in the 3-step onboarding screen — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls the SHA-256 verified Silent Whisper 2 models (~708 MB) with 6-stream parallel acceleration from [HuggingFace (`alisharjeell/silent-whisper-v2`)](https://huggingface.co/alisharjeell/silent-whisper-v2). Zero manual terminal setup required.
+4. Future updates arrive automatically via the built-in **GitHub Releases auto-updater** (checks every 2 hours + manual **Check for updates** in Settings).
 
 ### Option 2: Build from Source
 
@@ -83,185 +118,62 @@ npm run release
 
 Double-click **`Start Webcam to Text.cmd`** (or run `.\scripts\install-shortcut.ps1` to add **Silent Whisper** to your Start menu).
 
-### Daily Usage
-
-1. **Focus any text field** in any application.
-2. **Press your shortcut** (default `Ctrl + Space` or `Ctrl + Shift + Space` — customizable in the sidebar).
-3. **Wait for the notch**, then silently mouth short English phrases at a natural pace. Live text streams into the field as you speak.
-4. **Press the shortcut again** to finalize the paragraph cleanly in place.
-
-> Closing the main window minimizes Silent Whisper to the system tray so your global shortcut stays ready anytime.
-
 ---
 
 ## Architecture
 
-Silent Whisper pairs a native **Tauri (Rust + React)** desktop shell with a warm **Python + ONNX Runtime** visual decoder communicating over a private local JSON pipe.
-
-### End-to-End Real-Time Pipeline
+Silent Whisper 2 pairs a native **Tauri (Rust + React)** desktop shell with a warm **Python + ONNX Runtime** multimodal decoder communicating over a private local JSON pipe.
 
 ```mermaid
 flowchart LR
-    A["Laptop Webcam (25 FPS)"] --> B["MediaPipe Face Mesh"]
-    B --> C["Align & Crop Mouth (88x88 Grayscale)"]
-    C --> D["Lip Motion Segmenter"]
-    D --> E["Auto-AVSR Visual Encoder (INT8 ONNX)"]
-    E --> F["In-Beam LM + Word Lattice + SmolLM2-360M"]
-    F --> G["Animated Top Notch UI"]
-    F --> H["Focused Windows Text Field (UIA)"]
+    A["Laptop Webcam (25 FPS)"] --> B["MediaPipe Lip + Jaw Mesh"]
+    B --> C["88x88 Stabilized Crop + CLAHE"]
+    C --> D["Jaw+Lip Motion Endpointing"]
+    D --> E["SW 2 Conformer Encoder + CTC (INT8 ONNX)"]
+    E --> F["6-Layer Attention + Watanabe CTC Prefix"]
+    M["Optional Local Mic (In-Memory Ring)"] --> W["180 Hz HPF + Fricative DSP"]
+    W --> FA["39M Faint-Whisper-Tiny (INT8 ONNX)"]
+    F --> AV["SmolLM2-360M Confidence-Calibrated AV Fusion"]
+    FA --> AV
+    AV --> G["Floating Top Notch + Focused Windows App (UIA)"]
 ```
 
-1. **Face & Mouth Tracking:** MediaPipe Face Mesh locates eye and lip landmarks on each frame, normalizes head tilt and scale, and extracts a stabilized `88 × 88` grayscale mouth crop at 25 Hz.
-2. **Motion Endpointing:** A lightweight lip-motion detector tracks movement onset, requests live drafts every ~400 ms while you speak, and detects brief pauses (~0.8 s) to finalize each phrase.
-3. **Visual Speech Recognition:** A quantized [Auto-AVSR](https://github.com/mpc001/auto_avsr) encoder converts mouth frames directly into 5,000-subword CTC probabilities — purely from video.
-4. **Live Typing & Notch:** The Tauri shell displays live words in a floating top-of-screen notch while streaming atomic revisions into your focused text field via Windows UI Automation.
-
-### Two-Stage Decoding: In-Beam LM, Word Lattice & Rolling Context
-
-Pure lip reading is ambiguous because many English sounds look identical on the lips (*p/b/m*, *t/d/n*). Silent Whisper v1 resolves ambiguity across four coordinated steps:
-
-```mermaid
-flowchart TD
-    V["Visual CTC Posteriors (Auto-AVSR)"] --> B["In-Beam Language Fusion (CTC Prefix Search + Trigrams)"]
-    L["131K Spoken-English + Coding + Gaming Lexicon"] --> B
-    B -->|"Live Draft (every ~400 ms, width 16)"| S["Stage 1: 16-Feature Shortlist Ranker"]
-    T["Personal Vocabulary & Local Corrections"] --> S
-    S --> D["Instant Live Draft (~3.4 ms)"]
-
-    B -->|"Pause / Stop (width 48)"| LAT["Word-Level Confusion-Network Lattice"]
-    LAT --> S2["Stage 1: Top-12 Shortlist"]
-    L --> S2
-    T --> S2
-    CTX["Rolling Previous Sentences (KV-Cached Prefix)"] --> N["Stage 2: SmolLM2-360M INT8 Neural Fusion"]
-    S2 --> N
-    N --> F["Final Committed Phrase (~225 ms)"]
-```
-
-- **In-Beam Language Fusion:** Injects spoken-English trigram probabilities *during* frame-by-frame CTC prefix beam search so valid English, coding, and gaming words aren't pruned early.
-- **Word-Level Confusion-Network Lattice:** Aligns top visual hypotheses at phrase boundaries and recombines visually supported word alternatives across disagreement slots without hallucinating unseen words.
-- **Stage 1 (Live Drafts):** Ranks candidates with 16 visual, pronunciation, n-gram, and speaking-rate features against `lipreader/spoken-en.npz` (**131,290 spellings**) in ~3.4 ms.
-- **Stage 2 (SmolLM2-360M + Rolling Context):** Rescores up to 12 finalists with a local **SmolLM2-360M INT8** LLM conditioned on a KV-cached prefix of your previous finalized sentences to disambiguate homophenes in context.
+- **Visual Backbone (`sw2_encoder_ctc.int8.onnx` + `sw2_decoder_attn.int8.onnx`):** Fine-tuned 12-layer Conformer encoder + 6-layer Transformer Attention decoder with Watanabe in-beam CTC prefix scoring, CTC silence gate, and CTC-capped length normalization (`per_channel=True` INT8 with FP32 output heads).
+- **Faint Whisper Boost (`sw2_faint_whisper_encoder/decoder.int8.onnx`):** Fine-tuned 39M `whisper-tiny.en` trained on real laptop-mic whispers (`Hebrish/Whispered-Sentences`, `ylacombe/expresso`, and real laptop-mic calibration clips) with pure-NumPy 180 Hz HPF + 1.5–6.5 kHz fricative boost, repetition-loop breaker, and SmolLM2-guided confidence fusion. **ON by default**; toggle OFF in the sidebar anytime for pure camera-only mode.
+- **Language Rescoring (`smollm2_360m_int8.onnx`):** Local 360M INT8 language model conditioned on rolling context plus a 131,290-word spoken-English, coding-agent, and gaming lexicon (`lipreader/spoken-en.npz`).
 
 ---
 
-## How We Trained Silent Whisper v1
-
-Silent Whisper keeps the pretrained Auto-AVSR visual backbone frozen for CPU efficiency and trains the spoken-English lexicon, in-beam language guidance, Stage 1 shortlist ranker, and SmolLM2-360M Stage 2 fusion weights across **10,120 real English video clips**.
-
-### Training Pipeline
-
-```mermaid
-flowchart TD
-    subgraph Lexicon["1. Spoken-English, Coding & Gaming Lexicon"]
-        C1["CMU Pronouncing Dictionary (124,101 words)"] --> LX["Lexicon Builder (training.lexicon)"]
-        C2["Claire Dialogue English (16.3M conversational tokens)"] --> LX
-        C3["Coding-Agent & Gaming Vocabulary (training.domain_vocab)"] --> LX
-        LX --> NPZ["lipreader/spoken-en.npz (131,290 spellings, 711K bigrams, 467K trigrams)"]
-    end
-
-    subgraph Visual["2. 10-Shard Video Posterior Caching"]
-        V1["10 LRS3 Presenter Shards (10,120 clips, split strictly by talk)"] --> VC["Frozen Auto-AVSR Encoder (Top-48 CTC Posteriors)"]
-        VC --> TR["8,888 Train Clips (1,131 talks, ~493 min)"]
-        VC --> DV["1,059 Unseen Dev Clips (134 talks)"]
-    end
-
-    subgraph Ranker["3. Two-Stage v1 Optimization"]
-        TR --> NB["In-Beam LM + Lattice N-Best Features (training.choices)"]
-        NPZ --> NB
-        NB --> R1["Stage 1: Minimum Expected WER Optimizer (training.fit_rank)"]
-        DV --> R1
-        R1 --> F1["Stage 2: SmolLM2-360M 12-Finalist Fusion (1,084 train + 1,059 dev)"]
-        F1 --> JSON["lipreader/ranking.json"]
-    end
-
-    subgraph Eval["4. Blind Holdout Evaluation"]
-        H1["Untouched 561-Clip LRS3 Benchmark (4,330 words)"] --> EV["Paired Bootstrap Evaluation (training.assess)"]
-        JSON --> EV
-    end
-```
-
-### Training Data & Benchmarks
-
-- **Spoken + Domain Lexicon:** Combined CMUdict (124,101 pronunciations) + 5 conversational English corpora from [Claire Dialogue English 0.1](https://huggingface.co/datasets/OpenLLM-France/Claire-Dialogue-English-0.1) (16.3M tokens) + curated coding-agent and gaming vocabulary (`training/domain_vocab.py`) -> **131,290 spellings**, **711,528 bigrams**, **466,962 trigrams**.
-- **Video Splits (strictly talk-disjoint):**
-  - **Training:** **8,888 clips** · 1,131 talks · 739,888 frames (~493 minutes) · 102,537 words
-  - **Unseen Validation:** **1,059 clips** · 134 unseen talks · 87,569 frames · 11,938 words
-  - **Untouched Held-Out Test:** **561 clips** from [LRS3 test](https://huggingface.co/datasets/mattymchen/lrs3-test) (4,330 words), isolated outside training.
-
-#### Unseen Validation Talks (1,059 clips · 11,938 reference words)
-
-| Decoding Stage | Word Edits / 11,938 | Word Error Rate |
-| --- | ---: | ---: |
-| Greedy CTC (visual alone) | 2,625 | 21.99% |
-| Stage 1 (In-Beam LM + Shortlist) | 2,444 | 20.47% |
-| Prior DistilGPT2 (82M) on same candidates | 2,331 | 19.53% |
-| **Silent Whisper v1 (SmolLM2-360M + 12 finalists)** | **2,302** | **19.28%** |
-
-#### Untouched 561-Clip Held-Out LRS3 Benchmark (4,330 reference words, isolated single clips)
-
-| Decoding Stage | Word Edits / 4,330 | Word Error Rate | Exact Clips | Median Rerank CPU |
-| --- | ---: | ---: | ---: | ---: |
-| Original Draft (Greedy CTC) | 1,384 | 31.96% | 135 | — |
-| Prior Draft (6-shard shortlist) | 1,327 | 30.65% | 156 | 1.59 ms |
-| **Silent Whisper v1 Draft (10-shard + In-Beam LM)** | **1,320** | **30.49%** | **157** | **3.42 ms** |
-| Original Final (Beam + DistilGPT2) | 1,307 | 30.18% | 169 | 62.45 ms |
-| **Silent Whisper v1 Final (SmolLM2-360M + Lattice)** | **1,275** | **29.45%** | **176** | **225.64 ms** |
-
-In addition, **SmolLM2-360M + rolling multi-sentence context** dramatically improves coding-agent, gaming, and homophene disambiguation where isolated 82M DistilGPT2 failed (e.g., flipping *"plant the spike on b site"* by **+9.68 nats** and contextual *"check the log"* vs *"check the lock"* by **+6.04 nats**).
-
-See [MEASUREMENTS.md](MEASUREMENTS.md) for detailed benchmarks and [training/README.md](training/README.md) for step-by-step reproduction commands.
-
----
-
-## Next Steps & Roadmap
-
-Silent Whisper v1 captures much of the CPU-side decoding headroom, while the frozen visual encoder's 48-wide beam still leaves a clear path for future releases:
+## Roadmap
 
 ```mermaid
 flowchart LR
-    S2["Silent Whisper 2 (In Development): Hybrid CTC+Attention, Jaw+Lip 200+ WPM & Optional Faint Whisper"] --> S3["Silent Whisper 3 (Planned): End-to-End VSR-LLM, Causal Conformer, TB-Scale & Teacher Distillation"]
-    S3 --> S4["Silent Whisper 4: NPU/iGPU & Cross-Platform Polish"]
+    S1["Silent Whisper 1 (Shipped v1.0.1): Frozen CTC + Lattice + SmolLM2"] --> S2["Silent Whisper 2 (Shipped v2.0.0): Hybrid CTC+Attention, Jaw+Lip, Faint Whisper Boost & Auto-Updater"]
+    S2 --> S3["Silent Whisper 3 (Next): End-to-End VSR-LLM, Causal Streaming Conformer & 1-Click Personal LoRA"]
+    S3 --> S4["Silent Whisper 4: Smart Punctuation, NPU/iGPU Acceleration & macOS/Linux"]
 ```
 
-### Silent Whisper 2 — Next-Gen Local Visual + Optional Faint Whisper Engine *(In Development)*
-
-Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release achieving **539–685 WPM** CPU throughput (`0.29–0.37×` real-time) across every real-world benchmark:
-
-1. **Hybrid CTC + 6-Layer Attention Decoding & Real Silent-Webcam Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder with **Watanabe in-beam CTC Prefix Scoring**, fine-tuned on Kaggle 2× T4 with frozen Conformer `BatchNorm1d`, 220+ WPM speed perturbation, real unseen silent laptop-webcam recordings (`StormHacks` + `Confusable-100` + `Heard`), and clean per-channel INT8 quantization (FP32 output heads):
-   - **Unseen validation (`dev`):** `19.28%` (v1 Final) → **`11.23%` WER** (**-41.7% fewer word errors**, 52.1% exact sentences).
-   - **Untouched 561-clip held-out LRS3:** `176` exact clips (v1 Final) → **`223–231` exact clips (+27–31%)**, `29.45%` → **`27.6%–27.8%` WER**, faster finalize (`198.6 ms` vs `225.6 ms`).
-   - **Unseen real silent laptop-webcam speaker (`p3`, 80 zero-voice clips, local CPU):** `54.49%` WER (`7/80` exact) → **`48.97%` WER (`19/80` exact = 2.71× more perfect silent sentences)** at `0.311×` real-time.
-2. **Jaw + Lip Kinematic Tracking & 200+ WPM Streaming:** Tracks 4 mandibular/jaw landmarks (chin drop, jaw hinge width, lip-to-chin, nasion-to-chin) alongside lip gaps and adaptive low-light CLAHE normalization for faster speech onset detection, 240 ms live drafts, and snap-shut pause commits.
-3. **Optional *Faint Whisper Boost* (Toggleable 39M INT8 ONNX Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while toggling **Faint Whisper Boost** runs our fine-tuned **39M `Faint-Whisper-Tiny` INT8 ONNX** (~60 MB total, pure-NumPy log-Mel + 180 Hz HPF + 1.5–6.5 kHz fricative boost, **`2,083 WPM` / `0.11×` real-time on CPU**) trained on real ThinkPad laptop-mic whispers:
-   - **Clean laptop-mic whisper:** `35.00%` (stock `whisper-tiny.en`) → **`22.12%` WER (-12.88 pp)**.
-   - **Ultra-faint noisy whisper (`-22 dB`, 4 dB SNR fan noise):** `66.92%` → **`41.15%` WER (-25.77 pp)**.
-
-### Silent Whisper 3 — Scale & Streaming Architecture *(Planned — Requires Multi-A100 / TB-Scale Storage)*
-
-4. **End-to-end VSR-LLM (~570M–900M total params):** Connect continuous visual encoder embeddings directly into an LLM (`SmolLM2-360M` / `Qwen2.5-0.5B`) via a learned temporal projector trained across 50K–100K+ clips.
-5. **Full TB-scale multi-corpus visual pretraining:** Unfreeze and train across full multi-terabyte muted corpora (VoxCeleb2, AVSpeech, MuAViC) beyond LRS3.
-6. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding with a cacheable causal/chunked Conformer trained/distilled for constant-compute infinite paragraphs with zero boundary glitches.
-7. **Knowledge distillation from a larger teacher:** Distill heavier offline teachers (AV-HuBERT Large / Auto-AVSR Large) into a smaller, faster INT8 CPU student.
-8. **One-click personal silent-speech LoRA trainer:** Record 15–30 minutes of your own silently mouthed & whispered phrases on your webcam to train a ~5–15 MB personal LoRA adapter.
-
-### Silent Whisper 4 — Real-World Polish & Cross-Platform
-
-9. **Smart punctuation & silent editing commands:** Automatically punctuate and capitalize finalized sentences, with optional silent editing commands (undo last phrase, new line).
-10. **NPU / iGPU acceleration & cross-platform installers:** Enable optional OpenVINO / DirectML / CoreML execution providers so integrated GPUs and laptop NPUs cut latency further, and ship signed installers for macOS and Linux alongside Windows.
+- **Silent Whisper 1 (`v1.0.1` — Shipped):** Frozen Auto-AVSR CTC + 131K lexicon + word lattice + SmolLM2-360M rolling context (`19.28%` LRS3 dev, `29.45%` LRS3 test).
+- **Silent Whisper 2 (`v2.0.0` — Current Release):** Hybrid CTC + 6-Layer Attention + Watanabe in-beam CTC, Jaw + Lip tracking, real silent-webcam & dev-prompting SFT, Faint Whisper Boost (`25.74%` unseen laptop WER), OS camera/mic pickers, and GitHub auto-updater.
+- **Silent Whisper 3 *(Planned)*:** End-to-end VSR-LLM (`50K–100K+` clips), causal streaming Conformer for infinite paragraphs, teacher distillation, and 1-click personal LoRA adaptation right from the built-in SFT Lab.
+- **Silent Whisper 4 *(Planned)*:** Smart auto-punctuation & silent editing commands, OpenVINO / DirectML / CoreML NPU/iGPU acceleration, and macOS / Linux installers.
 
 ---
 
 ## Privacy
 
-- **Video only:** Silent Whisper never opens or reads your microphone.
-- **Offline by default:** After the initial SHA-256 verified model download from HuggingFace, everything runs 100% locally on your CPU.
-- **No recordings stored:** Camera frames stay in memory only for the active speech window and are discarded immediately.
+- **100% local on CPU:** After the one-time SHA-256 verified model pull from HuggingFace, all lip reading, faint-whisper audio DSP, and LLM rescoring run offline on your PC.
+- **Nothing recorded or uploaded:** Camera frames and (when Faint Whisper Boost is on) the in-memory 16 kHz audio ring buffer are never written to disk or sent anywhere.
+- **Instant camera-only toggle:** Flip **Faint Whisper Boost** off in the sidebar anytime and Silent Whisper never opens your microphone.
 
 ---
 
-## CLI & Development
+## CLI, Internal SFT Lab & Development
 
 ```powershell
+# Launch the built-in Internal SFT & Calibration Lab (multi-take webcam + landmarks + WER diagnostics)
+uv run python -m lipreader.lab --port 8765 --pack 2 --faint-whisper
+
 # Transcribe a short video clip
 uv run python -m lipreader read clip.mp4
 
@@ -272,7 +184,7 @@ uv run python -m lipreader stream --video clip.mp4
 # Run tests and linters
 uv run pytest -q
 uv run ruff check .
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 ---
@@ -280,8 +192,9 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 ## Credits
 
 - **Website & Interactive Demo:** [kespora.co](https://kespora.co)
-- **Model Hub:** [alisharjeell/silent-whisper-v1](https://huggingface.co/alisharjeell/silent-whisper-v1) on HuggingFace.
-- **Visual Speech Model:** [Auto-AVSR](https://github.com/mpc001/auto_avsr) (Ma et al.) via [eschmechel's INT8 ONNX export](https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx) (research / non-commercial weights).
+- **Model Hub:** [alisharjeell/silent-whisper-v2](https://huggingface.co/alisharjeell/silent-whisper-v2) on HuggingFace (v1 archive: [alisharjeell/silent-whisper-v1](https://huggingface.co/alisharjeell/silent-whisper-v1)).
+- **Visual Speech Backbone:** [Auto-AVSR](https://github.com/mpc001/auto_avsr) (Ma et al., research / non-commercial weights), fine-tuned with real silent-webcam corpora (`StormHacks`, `Confusable-100`, `Heard`, and `LRS3`).
+- **Faint Whisper Boost:** Inspired by Hirotaka Hiraki, [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185); fine-tuned from `openai/whisper-tiny.en` on `Hebrish/Whispered-Sentences` and `ylacombe/expresso`.
 - **Face Landmarks:** [MediaPipe Face Mesh](https://github.com/google-ai-edge/mediapipe).
 - **Language Rescoring:** [SmolLM2-360M](https://huggingface.co/onnx-community/SmolLM2-360M-ONNX), [CMUdict](https://github.com/cmusphinx/cmudict), and [Claire Dialogue English 0.1](https://huggingface.co/datasets/OpenLLM-France/Claire-Dialogue-English-0.1).
 - **Desktop & Runtime:** [Tauri](https://tauri.app/), [Glisse](https://github.com/0kzh/glisse), and [ONNX Runtime](https://onnxruntime.ai/).

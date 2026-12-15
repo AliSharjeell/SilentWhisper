@@ -12,8 +12,8 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const HF_REPO: &str = "alisharjeell/silent-whisper-v1";
-const MODEL_BYTES: u64 = 570_074_673;
+const HF_REPO: &str = "alisharjeell/silent-whisper-v2";
+const MODEL_BYTES: u64 = 742_271_906;
 
 #[derive(Clone)]
 struct RuntimePaths {

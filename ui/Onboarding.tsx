@@ -24,7 +24,7 @@ type StepState = "done" | "active" | "pending"
 
 export function Onboarding({ session: s }: { session: Session }) {
   const e = s.engine
-  const total = e.downloadTotal || 570_074_673
+  const total = e.downloadTotal || 742_271_906
   const pct = Math.min(100, Math.max(0, e.downloadPct || 0))
   const stage = e.stage || "idle"
 
@@ -71,7 +71,7 @@ export function Onboarding({ session: s }: { session: Session }) {
       state: step2,
     },
     {
-      title: `3. Silent Whisper v1 models (~${mb(total)} MB)`,
+      title: `3. Silent Whisper 2 models (~${mb(total)} MB)`,
       detail:
         step3 === "done"
           ? "Verified · starting AI engine…"
@@ -149,7 +149,7 @@ export function Onboarding({ session: s }: { session: Session }) {
 
         <div className="onboarding-meta">
           <span>
-            <ShieldCheck size={14} /> SHA-256 verified · {e.repo || "alisharjeell/silent-whisper-v1"}
+            <ShieldCheck size={14} /> SHA-256 verified · {e.repo || "alisharjeell/silent-whisper-v2"}
           </span>
         </div>
 

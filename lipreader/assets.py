@@ -1,4 +1,4 @@
-"""Fetch pinned Auto-AVSR visual encoder and SmolLM2-360M English scorer from HuggingFace."""
+"""Fetch pinned Silent Whisper 2 INT8 ONNX models (Visual Hybrid, Faint Whisper & SmolLM2-360M)."""
 
 import hashlib
 import os
@@ -15,31 +15,54 @@ ROOT = Path(__file__).resolve().parents[1]
 _ENV_MODELS = os.environ.get("SILENT_WHISPER_MODELS_DIR")
 MODELS = Path(_ENV_MODELS) if _ENV_MODELS else (ROOT / "models")
 
-HF_REPO = "alisharjeell/silent-whisper-v1"
+HF_REPO = "alisharjeell/silent-whisper-v2"
 RANGE_WORKERS = 6
 RANGE_THRESHOLD = 8 * 1024 * 1024
 CHUNK_SIZE = 512 * 1024
 
 FRIENDLY_NAMES = {
     "tokens.json": "Visual vocabulary",
-    "lipread_ctc.int8.onnx": "Visual speech encoder (Auto-AVSR · 194 MB)",
+    "sw2_encoder_ctc.int8.onnx": "SW 2 Visual Encoder (Conformer · 220 MB)",
+    "sw2_decoder_attn.int8.onnx": "SW 2 Attention Decoder (6-Layer · 77 MB)",
+    "sw2_faint_whisper_encoder.int8.onnx": "Faint-Whisper Encoder (10 MB)",
+    "sw2_faint_whisper_decoder.int8.onnx": "Faint-Whisper Decoder (48 MB)",
+    "faint_whisper_tokenizer.json": "Faint-Whisper tokenizer",
     "smollm2_config.json": "Language model config",
     "smollm2_tokenizer.json": "English tokenizer",
     "smollm2_360m_int8.onnx": "English language model (SmolLM2-360M · 346 MB)",
 }
 
-REVISION = "9359b251b8d9b8e2d63bada99013bb92eee3b087"
-BASE = f"https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx/resolve/{REVISION}"
+BASE = f"https://huggingface.co/{HF_REPO}/resolve/main"
 FILES = {
     "tokens.json": (
         "97f0f20cfebadaf51f7cdb9e7a26835fa0fbd6a956701434e899a4f9934d979c",
         "tokens.json",
         78_452,
     ),
-    "lipread_ctc.int8.onnx": (
-        "da02d72ee472eb3d7d50f7dd309bfe81973acb4cac8bb770dd86aa97872f195b",
-        "lipread_ctc.int8.onnx",
-        203_357_712,
+    "sw2_encoder_ctc.int8.onnx": (
+        "519c1a8be0cda9bd3a4efb2ee5c6505bb64e2d6dfa56ff412745b7f33e4777ef",
+        "sw2_encoder_ctc.int8.onnx",
+        230_736_856,
+    ),
+    "sw2_decoder_attn.int8.onnx": (
+        "2980c411ce6310ac7696ea1bdc58296c4a4356f76ba2e83e3d4b6aed158910c1",
+        "sw2_decoder_attn.int8.onnx",
+        80_707_940,
+    ),
+    "sw2_faint_whisper_encoder.int8.onnx": (
+        "e5315bf2e8c1e3402440e874e0156a0ee87881c6fc70fdffa5c1f3573b80c753",
+        "sw2_faint_whisper_encoder.int8.onnx",
+        10_147_533,
+    ),
+    "sw2_faint_whisper_decoder.int8.onnx": (
+        "aeefdce168c2b497ce553a36c70fed6f655d0bc705d8322a8e4155f24b9769c5",
+        "sw2_faint_whisper_decoder.int8.onnx",
+        50_106_797,
+    ),
+    "faint_whisper_tokenizer.json": (
+        "287537d5be89a39bd18e7e3875ad9900faa668493fb759392b8f52a492eca5db",
+        "faint_whisper_tokenizer.json",
+        3_855_707,
     ),
 }
 
@@ -122,7 +145,7 @@ def models_ready(directory: Path = MODELS) -> bool:
 def _probe_range(url: str) -> tuple[str, int] | None:
     """Check whether the resolved URL supports HTTP byte ranges and return (final_url, size)."""
     try:
-        req = Request(url, headers={"Range": "bytes=0-0", "User-Agent": "SilentWhisper/1.0"})
+        req = Request(url, headers={"Range": "bytes=0-0", "User-Agent": "SilentWhisper/2.0"})
         with urlopen(req, timeout=20) as resp:
             if getattr(resp, "status", None) != 206:
                 return None
@@ -170,7 +193,7 @@ def _download_ranged(
                     url,
                     headers={
                         "Range": f"bytes={cursor}-{end}",
-                        "User-Agent": "SilentWhisper/1.0",
+                        "User-Agent": "SilentWhisper/2.0",
                     },
                 )
                 with urlopen(req, timeout=60) as src, temp.open("r+b") as out:

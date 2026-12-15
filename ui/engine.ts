@@ -116,7 +116,7 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 const DEFAULT_UPDATE: AppUpdate = {
   status: "idle",
-  currentVersion: "1.0.1",
+  currentVersion: "2.0.0",
   latestVersion: null,
   releaseName: null,
   releaseNotes: null,
@@ -141,7 +141,7 @@ export function useEngine() {
   const [engine, setEngine] = useState<Engine>({
     ready: false, loaded: false, loading: false, onboarding: false, needsPython: false, needsUv: false,
     downloading: false, stage: "", downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
-    downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/silent-whisper-v1",
+    downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/silent-whisper-v2",
     mode: "", stopping: false, replay: false, failure: null, modelName: "Silent Whisper 2"
   })
   const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] })

@@ -79,7 +79,10 @@ def run_benchmark(
             if scores is not None:
                 best = int(
                     np.argmax(
-                        [sc + 0.22 * float(lm) for (_, sc), lm in zip(hyps, scores, strict=True)]
+                        [
+                            sc + 0.06 * (float(lm) / max(1, len(txt.split())))
+                            for (txt, sc), lm in zip(hyps, scores, strict=True)
+                        ]
                     )
                 )
                 final_text = hyps[best][0]

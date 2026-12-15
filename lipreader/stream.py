@@ -77,11 +77,12 @@ class Window:
                 if english and len(cand_list) > 1:
                     lm_scores = english.scores([t for t, _ in cand_list])
                     if lm_scores is not None:
+                        # Normalize SmolLM2 log-prob per word to match length-normalized Attention score
                         best_idx = int(
                             np.argmax(
                                 [
-                                    sc + 0.22 * float(lm)
-                                    for (_, sc), lm in zip(cand_list, lm_scores, strict=True)
+                                    sc + 0.06 * (float(lm) / max(1, len(txt.split())))
+                                    for (txt, sc), lm in zip(cand_list, lm_scores, strict=True)
                                 ]
                             )
                         )

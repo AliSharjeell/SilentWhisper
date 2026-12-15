@@ -6,6 +6,7 @@ from lipreader.faint_whisper import (
     SAMPLE_RATE,
     analyze_whisper_acoustics,
     enhance_faint_whisper,
+    has_repetition_loop,
     score_candidate_acoustics,
     whisper_log_mel,
 )
@@ -85,3 +86,12 @@ def test_calibrated_av_fusion_trusts_confident_whisper_and_ignores_noisy_whisper
     r_confident = _FakeReader("yes", -0.5)
     pred2 = Window(crops, final=True, audio_hints=(("to kiss", -1.31),)).recognize(r_confident)
     assert pred2.ranked == "yes"
+
+    # Degenerate repetition loop in Whisper ("call me back come come come") is rejected
+    assert has_repetition_loop("call me back come come come come")
+    assert not has_repetition_loop("call me back after lunch")
+    r_vis = _FakeReader("hold me back after lunch", -3.0)
+    pred3 = Window(
+        crops, final=True, audio_hints=(("call me back come come come come", -0.45),)
+    ).recognize(r_vis)
+    assert pred3.ranked == "hold me back after lunch"

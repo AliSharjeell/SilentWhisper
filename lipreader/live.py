@@ -73,7 +73,7 @@ def listen(
         hints = window.audio_hints
         if acoustics.active and whisper_asr is not None and whisper_asr.available:
             audio_text, conf = whisper_asr.transcribe(pcm)
-            if audio_text and conf >= -0.80:
+            if audio_text and conf >= -0.85:
                 hints = (*hints, (audio_text, conf))
         return Window(
             window.crops,

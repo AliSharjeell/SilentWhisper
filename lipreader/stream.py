@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .beam import candidates
-from .faint_whisper import WhisperAcoustics, score_candidate_acoustics
+from .faint_whisper import WhisperAcoustics, has_repetition_loop, score_candidate_acoustics
 from .language import English
 from .model import Reader, Word, decode
 from .profile import Profile
@@ -96,16 +96,25 @@ class Window:
                     else:
                         vis_text, vis_score = cand_list[0]
 
-                # 2. Confidence-calibrated Audio-Visual fusion (Faint Whisper Boost):
-                # Compare per-word visual confidence vs per-token acoustic log-prob cleanly.
+                # 2. Confidence-calibrated & LM-guided Audio-Visual fusion (Faint Whisper Boost):
+                # Compare per-word visual confidence + SmolLM2 fluency vs acoustic log-prob + SmolLM2.
                 ranked = vis_text
                 if self.audio_hints:
                     audio_text, audio_conf = max(self.audio_hints, key=lambda kv: kv[1])
-                    vis_per_word = vis_score / max(1, len(vis_text.split())) if vis_text else -5.0
-                    if audio_text and audio_conf >= -0.80 and (
-                        not vis_text or (audio_conf + 0.30) > vis_per_word
-                    ):
-                        ranked = audio_text
+                    if audio_text and audio_conf >= -0.85 and not has_repetition_loop(audio_text):
+                        if not vis_text:
+                            ranked = audio_text
+                        elif audio_text != vis_text:
+                            vis_per_word = vis_score / max(1, len(vis_text.split()))
+                            lm_bonus_a = 0.0
+                            lm_bonus_v = 0.0
+                            if english is not None:
+                                pair_lm = english.scores([vis_text, audio_text])
+                                if pair_lm is not None and len(pair_lm) == 2:
+                                    lm_bonus_v = 0.15 * (float(pair_lm[0]) / max(1, len(vis_text.split())))
+                                    lm_bonus_a = 0.15 * (float(pair_lm[1]) / max(1, len(audio_text.split())))
+                            if (audio_conf - 0.05 + lm_bonus_a) > (vis_per_word + lm_bonus_v):
+                                ranked = audio_text
                 return Prediction(words, ranked)
 
         # Keep drafts fast. At an overlap boundary use word timestamps, so

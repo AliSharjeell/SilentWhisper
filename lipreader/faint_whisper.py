@@ -27,6 +27,17 @@ from .assets import MODELS
 from .devices import resolve_microphone_device
 
 SAMPLE_RATE = 16_000
+
+
+def has_repetition_loop(text: str) -> bool:
+    """Detect degenerate Whisper greedy decode loops like 'come come come come'."""
+    words = text.split()
+    if len(words) < 3:
+        return False
+    for i in range(len(words) - 2):
+        if words[i] == words[i + 1] == words[i + 2]:
+            return True
+    return any(words[i : i + 2] == words[i + 2 : i + 4] for i in range(len(words) - 3))
 MAX_SECONDS = 10.0
 WHISPER_SOT = 50257
 WHISPER_NO_TIMESTAMPS = 50362
@@ -345,10 +356,15 @@ class FaintWhisperASR:
             tok = int(logits.argmax())
             if tok == WHISPER_EOT:
                 break
+            # Break degenerate token repetition loops early
+            if len(ids) >= 4 and tok == ids[-1] == ids[-2]:
+                return "", -10.0
             logps.append(float(logits[tok]) - lse)
             ids.append(tok)
 
         raw = self.tokenizer.decode(ids[2:], skip_special_tokens=True).strip().lower()
         clean = " ".join(re.sub(r"[^a-z0-9'\s]", " ", raw).split())
+        if has_repetition_loop(clean):
+            return "", -10.0
         conf = float(np.mean(logps)) if logps else -10.0
         return clean, conf

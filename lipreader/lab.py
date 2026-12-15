@@ -427,7 +427,7 @@ class LabEngine:
             acoustics = analyze_whisper_acoustics(pcm)
             if acoustics.active and self.whisper_asr.available:
                 faint_text, faint_conf = self.whisper_asr.transcribe(pcm)
-                if faint_text and faint_conf >= -0.80:
+                if faint_text and faint_conf >= -0.85:
                     audio_hints = ((faint_text, faint_conf),)
 
         self.english.set_context("")

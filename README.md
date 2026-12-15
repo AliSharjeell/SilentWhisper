@@ -219,27 +219,30 @@ Silent Whisper v1 captures much of the CPU-side decoding headroom, while the fro
 
 ```mermaid
 flowchart LR
-    S2["Silent Whisper 2: GPU Visual Fine-Tuning"] --> S3["Silent Whisper 3: Next-Gen <=1B Architecture"]
-    S3 --> S4["Silent Whisper 4: Real-World & App Polish"]
+    S2["Silent Whisper 2 (In Development): Hybrid CTC+Attention, VSR-LLM, Jaw+Lip 200+ WPM & Optional Faint Whisper"] --> S3["Silent Whisper 3 (Planned): Causal Conformer, TB-Scale Multi-Corpus & Teacher Distillation"]
+    S3 --> S4["Silent Whisper 4: NPU/iGPU & Cross-Platform Polish"]
 ```
 
-### Silent Whisper 2 — Fine-Tuning the Visual Encoder (Requires Cloud GPU)
+### Silent Whisper 2 — Next-Gen Local Visual + Optional Faint Whisper Engine *(In Development)*
 
-1. **Unfreeze & fine-tune on broader multi-angle speech:** Fine-tune the ~200M visual encoder (LoRA or full fine-tune on 1× A100/4090) across muted multi-speaker corpora (LRS3, VoxCeleb2, AVSpeech, MuAViC) with heavy visual augmentation — perspective yaw/pitch warps, outdoor glare, shadows, motion blur, and webcam frame-rate jitter.
-2. **Personal silent-speech & whisper LoRA adaptation:** The frozen Auto-AVSR encoder was trained exclusively on *voiced* TED speakers, not silent mouthing or whispering. Recording **15–30 minutes** of your own silently mouthed and whispered phrases on your actual webcam to train a small personal LoRA adapter (~5–15 MB) is the biggest single lever for personal real-world and whisper accuracy.
-3. **Knowledge distillation from a larger teacher:** Distill a heavier offline teacher (such as AV-HuBERT Large or Auto-AVSR Large) into a fast INT8 CPU student so you gain accuracy without sacrificing laptop speed.
+Merging the highest-impact visual fine-tuning and architectural breakthroughs into one major release targeting **200+ WPM** continuous dictation and a massive WER reduction on laptop CPUs:
 
-### Silent Whisper 3 — Architectural Upgrades (Still Under 1B Total Parameters)
+1. **Hybrid CTC + Attention Decoding & Visual Fine-Tuning:** Restores Auto-AVSR's 6-layer Transformer Attention Decoder (`LRS3_V_WER19.1`, where 90% of training signal lives) alongside the CTC streaming head, and fine-tunes across 30K+ LRS3 clips + silent webcam data with **200+ WPM speed-perturbation (`0.85×–1.45×`)**, perspective yaw/pitch warps, glare/shadows, motion blur, frame-rate jitter, and subtle-motion whisper augmentation.
+2. **End-to-End VSR-LLM (~570M total params):** Connects the fine-tuned 200M visual encoder's continuous 768-dim lip/jaw embeddings directly into **SmolLM2-360M** through a learned temporal projector (Conv1d + MLP) so the LLM reads continuous visual speech features instead of discrete CTC text guesses alone.
+3. **Jaw + Lip Kinematic Tracking & 200+ WPM Streaming:** Tracks full lower-face & jaw landmarks (chin drop, mandibular velocity, jaw hinge displacement, and lip aperture velocity) alongside adaptive low-light normalization for faster speech onset detection, tighter pause endpointing, and continuous rolling prefix commits without 6.4 s boundary stalls.
+4. **Optional *Faint Whisper Boost* (Toggleable Audio-Visual Fusion, OFF by default):** Inspired by [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185) — pure zero-mic webcam mode stays the default, while users who want maximum homophene accuracy can optionally toggle local near-field faint-whisper audio fusion (180 Hz high-pass + 1.5–7 kHz fricative boost + lightweight local ONNX acoustic model fused into the visual lattice).
 
-4. **Hybrid CTC + Attention decoding:** The current ONNX export is CTC-only for speed. Restoring Auto-AVSR's Transformer attention decoder alongside CTC lets the decoder attend across the full phrase and cuts LRS3 WER well below CTC-only decoding.
-5. **End-to-end VSR-LLM (~700M–900M total params):** Connect the ~200M visual encoder's continuous frame embeddings directly into a 0.5B–0.6B LLM through a lightweight temporal projector (following Llama-AVSR / VSP-LLM) so the LLM reads continuous lip features instead of discrete CTC text guesses.
-6. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding (6.4 s windows with overlap stitching) with a cacheable causal/chunked Conformer so draft compute stays constant over long continuous paragraphs with zero boundary glitches.
+### Silent Whisper 3 — Scale & Streaming Architecture *(Planned — Requires Multi-A100 / TB-Scale Storage)*
 
-### Silent Whisper 4 — Real-World Robustness & Desktop UX
+5. **Full TB-scale multi-corpus visual pretraining:** Unfreeze and train across full multi-terabyte muted corpora (VoxCeleb2, AVSpeech, MuAViC) beyond LRS3.
+6. **Causal streaming Conformer encoder:** Replace fixed sliding-window re-encoding with a cacheable causal/chunked Conformer trained from scratch/distilled for constant-compute infinite paragraphs with zero boundary glitches.
+7. **Knowledge distillation from a larger teacher:** Distill heavier offline teachers (AV-HuBERT Large / Auto-AVSR Large) into a smaller, faster INT8 CPU student.
+8. **One-click personal silent-speech LoRA trainer:** Record 15–30 minutes of your own silently mouthed & whispered phrases on your webcam to train a ~5–15 MB personal LoRA adapter.
 
-7. **Outdoor & low-light mouth normalization:** Add adaptive local contrast normalization (CLAHE / illumination stabilization) and head-pose confidence gating before cropping to handle harsh outdoor sunlight, backlighting, and off-axis angles.
-8. **Smart punctuation & formatting:** Automatically punctuate and capitalize finalized sentences, with optional silent editing commands (undo last phrase, new line).
-9. **NPU / iGPU acceleration & cross-platform installers:** Enable optional OpenVINO / DirectML / CoreML execution providers so integrated GPUs and laptop NPUs cut latency further, and ship signed installers for macOS and Linux alongside Windows.
+### Silent Whisper 4 — Real-World Polish & Cross-Platform
+
+9. **Smart punctuation & silent editing commands:** Automatically punctuate and capitalize finalized sentences, with optional silent editing commands (undo last phrase, new line).
+10. **NPU / iGPU acceleration & cross-platform installers:** Enable optional OpenVINO / DirectML / CoreML execution providers so integrated GPUs and laptop NPUs cut latency further, and ship signed installers for macOS and Linux alongside Windows.
 
 ---
 

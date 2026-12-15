@@ -69,6 +69,39 @@ DEFAULT_PROMPTS: list[dict[str, Any]] = [
     {"id": "long_local", "category": "Natural", "text": "this runs completely locally on my computer"},
 ]
 
+PACK2_PROMPTS: list[dict[str, Any]] = [
+    {"id": "p2_how_are_you", "category": "Pack 2 · Chat", "text": "how are you doing today"},
+    {"id": "p2_meeting_time", "category": "Pack 2 · Chat", "text": "what time is the meeting"},
+    {"id": "p2_where_file", "category": "Pack 2 · Chat", "text": "where did you put the file"},
+    {"id": "p2_sounds_good", "category": "Pack 2 · Chat", "text": "sounds good to me"},
+    {"id": "p2_no_problem", "category": "Pack 2 · Chat", "text": "no problem at all"},
+    {"id": "p2_three_days", "category": "Pack 2 · Numbers", "text": "i need three more days"},
+    {"id": "p2_seven_thirty", "category": "Pack 2 · Numbers", "text": "meet me at seven thirty"},
+    {"id": "p2_friday", "category": "Pack 2 · Numbers", "text": "send it before friday afternoon"},
+    {"id": "p2_twenty_five", "category": "Pack 2 · Numbers", "text": "the price is twenty five dollars"},
+    {"id": "p2_ten_seconds", "category": "Pack 2 · Numbers", "text": "wait about ten seconds"},
+    {"id": "p2_push_main", "category": "Pack 2 · Work", "text": "fix the bug and push to main"},
+    {"id": "p2_pull_request", "category": "Pack 2 · Work", "text": "can you review my pull request"},
+    {"id": "p2_restart_server", "category": "Pack 2 · Work", "text": "restart the server and test again"},
+    {"id": "p2_zero_errors", "category": "Pack 2 · Work", "text": "the build finished with zero errors"},
+    {"id": "p2_copy_link", "category": "Pack 2 · Work", "text": "copy the link into the chat"},
+    {"id": "p2_dont_think", "category": "Pack 2 · Contractions", "text": "i don't think that will work"},
+    {"id": "p2_shouldnt_wait", "category": "Pack 2 · Contractions", "text": "we shouldn't wait too long"},
+    {"id": "p2_call_tonight", "category": "Pack 2 · Contractions", "text": "she's going to call us tonight"},
+    {"id": "p2_finished_proj", "category": "Pack 2 · Contractions", "text": "they've already finished the project"},
+    {"id": "p2_much_faster", "category": "Pack 2 · Contractions", "text": "it's much faster than before"},
+    {"id": "p2_paper_pen", "category": "Pack 2 · Visemes", "text": "buy some paper and a pen"},
+    {"id": "p2_fresh_air", "category": "Pack 2 · Visemes", "text": "open the window for fresh air"},
+    {"id": "p2_watch_video", "category": "Pack 2 · Visemes", "text": "watch the video from the start"},
+    {"id": "p2_super_quiet", "category": "Pack 2 · Visemes", "text": "keep your voice super quiet"},
+    {"id": "p2_thanks_help", "category": "Pack 2 · Visemes", "text": "thanks for helping me with this"},
+]
+
+PROMPT_PACKS: dict[int, list[dict[str, Any]]] = {
+    1: DEFAULT_PROMPTS,
+    2: PACK2_PROMPTS,
+}
+
 
 def _norm_words(text: str) -> list[str]:
     clean = re.sub(r"[^a-z0-9'\s]", " ", text.lower())
@@ -142,12 +175,13 @@ def _save_crop_strip(crops: np.ndarray, dest) -> str:
 class LabEngine:
     """Thread-safe webcam capture, multi-take recording, and SW 2 diagnostic engine."""
 
-    def __init__(self, camera_index: int = 0, faint_whisper: bool = False, microphone: str = ""):
+    def __init__(self, camera_index: int = 0, faint_whisper: bool = False, microphone: str = "", pack: int = 1):
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.camera_index = camera_index
         self.faint_whisper = faint_whisper
         self.microphone = microphone
+        self.pack = pack if pack in PROMPT_PACKS else 1
         self.show_landmarks = True
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -937,9 +971,11 @@ def make_handler(engine: LabEngine):
                     cam = engine.camera_index
                     fw = engine.faint_whisper
                     lm = engine.show_landmarks
+                    pack = engine.pack
                 self._send_json(
                     {
-                        "prompts": DEFAULT_PROMPTS,
+                        "prompts": PROMPT_PACKS[pack],
+                        "pack": pack,
                         "samples": samples,
                         "summary": engine.summary(),
                         "devices": list_devices(),
@@ -1000,11 +1036,12 @@ def main():
     parser = argparse.ArgumentParser(description="Silent Whisper 2 Internal SFT & Calibration Lab")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--pack", type=int, default=1, choices=[1, 2])
     parser.add_argument("--faint-whisper", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    engine = LabEngine(camera_index=args.camera, faint_whisper=args.faint_whisper)
+    engine = LabEngine(camera_index=args.camera, faint_whisper=args.faint_whisper, pack=args.pack)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine))
     url = f"http://127.0.0.1:{args.port}"
     print(f"[SFT Lab] Open {url} in your browser (Ctrl+C to stop).", flush=True)

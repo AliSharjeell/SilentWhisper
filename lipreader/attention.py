@@ -193,7 +193,22 @@ class AttentionDecoder:
             enc_feat = enc_feat[None, :, :]
         enc_f32 = enc_feat.astype(np.float32, copy=False)
         t_len = enc_f32.shape[1]
-        max_steps = max(10, min(80, int(t_len * max_len_ratio) + 8))
+        max_steps = max(8, min(80, int(t_len * max_len_ratio) + 4))
+
+        # Anchor max decoding steps to actual CTC non-blank visual speech activity so
+        # a short 1-word clip ("hello") cannot hallucinate a 10-word LRS3 filler sentence.
+        if ctc_log_probs is not None and len(ctc_log_probs) > 0:
+            arg = np.argmax(ctc_log_probs, axis=-1)
+            ctc_emissions = 0
+            prev_id = 0
+            for tid in arg:
+                tid_i = int(tid)
+                if tid_i != 0 and tid_i != prev_id:
+                    ctc_emissions += 1
+                prev_id = tid_i
+            if ctc_emissions == 0:
+                return []
+            max_steps = min(max_steps, max(5, int(ctc_emissions * 2.2) + 3))
 
         use_ctc = ctc_log_probs is not None and ctc_weight > 0.0
         scorer = CTCPrefixScorer(ctc_log_probs, eos=self.eos) if use_ctc else None

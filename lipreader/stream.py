@@ -57,16 +57,22 @@ class Window:
             and not self.start
             and self.stop is None
         ):
+            # Silence gate: if CTC emitted zero words and there is no faint-whisper audio,
+            # do not let the autoregressive Attention decoder hallucinate filler sentences.
+            if not words and not self.audio_hints:
+                return Prediction([], "")
             hyps = reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
-            if hyps:
+            if hyps or self.audio_hints:
                 merged: dict[str, float] = {text: score for text, score in hyps}
                 if ranked and ranked not in merged:
-                    merged[ranked] = hyps[-1][1] - 0.5
+                    base_score = hyps[-1][1] if hyps else -2.0
+                    merged[ranked] = base_score - 0.5
                 for audio_text, audio_bonus in self.audio_hints:
                     if audio_text in merged:
                         merged[audio_text] += audio_bonus
                     elif audio_text:
-                        merged[audio_text] = hyps[-1][1] - 0.35 + audio_bonus
+                        base_score = hyps[-1][1] if hyps else -2.0
+                        merged[audio_text] = base_score - 0.35 + audio_bonus
                 cand_list = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
                 if self.acoustics is not None and self.acoustics.active:
                     cand_list = [

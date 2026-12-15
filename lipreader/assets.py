@@ -4,15 +4,29 @@ import hashlib
 import os
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 _ENV_MODELS = os.environ.get("SILENT_WHISPER_MODELS_DIR")
 MODELS = Path(_ENV_MODELS) if _ENV_MODELS else (ROOT / "models")
 
 HF_REPO = "alisharjeell/silent-whisper-v1"
+RANGE_WORKERS = 6
+RANGE_THRESHOLD = 8 * 1024 * 1024
+CHUNK_SIZE = 512 * 1024
+
+FRIENDLY_NAMES = {
+    "tokens.json": "Visual vocabulary",
+    "lipread_ctc.int8.onnx": "Visual speech encoder (Auto-AVSR · 194 MB)",
+    "smollm2_config.json": "Language model config",
+    "smollm2_tokenizer.json": "English tokenizer",
+    "smollm2_360m_int8.onnx": "English language model (SmolLM2-360M · 346 MB)",
+}
 
 REVISION = "9359b251b8d9b8e2d63bada99013bb92eee3b087"
 BASE = f"https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx/resolve/{REVISION}"
@@ -105,26 +119,130 @@ def models_ready(directory: Path = MODELS) -> bool:
     return True
 
 
+def _probe_range(url: str) -> tuple[str, int] | None:
+    """Check whether the resolved URL supports HTTP byte ranges and return (final_url, size)."""
+    try:
+        req = Request(url, headers={"Range": "bytes=0-0", "User-Agent": "SilentWhisper/1.0"})
+        with urlopen(req, timeout=20) as resp:
+            if getattr(resp, "status", None) != 206:
+                return None
+            content_range = resp.headers.get("Content-Range", "")
+            if "/" not in content_range:
+                return None
+            total = int(content_range.rsplit("/", 1)[1])
+            final_url = resp.geturl() if hasattr(resp, "geturl") else url
+            return final_url, total
+    except Exception:  # noqa: BLE001 - fall back to single-stream download
+        return None
+
+
+def _download_ranged(
+    url: str,
+    temp: Path,
+    total_size: int,
+    label: str,
+    done_before: int,
+    grand_total: int,
+    on_progress: ProgressFn | None,
+    workers: int = RANGE_WORKERS,
+) -> int:
+    """Download a large file in parallel byte-range slices with per-slice retry."""
+    # Pre-size file so each worker writes safely to its disjoint byte range.
+    with temp.open("wb") as out:
+        out.truncate(total_size)
+
+    part_size = (total_size + workers - 1) // workers
+    ranges = [
+        (start, min(start + part_size - 1, total_size - 1))
+        for start in range(0, total_size, part_size)
+    ]
+
+    lock = threading.Lock()
+    downloaded = 0
+
+    def fetch_slice(start: int, end: int) -> None:
+        nonlocal downloaded
+        last_err: Exception | None = None
+        for attempt in range(3):
+            cursor = start
+            try:
+                req = Request(
+                    url,
+                    headers={
+                        "Range": f"bytes={cursor}-{end}",
+                        "User-Agent": "SilentWhisper/1.0",
+                    },
+                )
+                with urlopen(req, timeout=60) as src, temp.open("r+b") as out:
+                    out.seek(cursor)
+                    while block := src.read(CHUNK_SIZE):
+                        remaining = end - cursor + 1
+                        if remaining <= 0:
+                            break
+                        if len(block) > remaining:
+                            block = block[:remaining]
+                        out.write(block)
+                        cursor += len(block)
+                        with lock:
+                            downloaded += len(block)
+                            if on_progress:
+                                on_progress(label, done_before + downloaded, grand_total)
+                if cursor > end:
+                    return
+                raise OSError(f"Incomplete range {start}-{end} (stopped at {cursor})")
+            except Exception as exc:  # noqa: BLE001 - retry transient range stream failures
+                last_err = exc
+                # Roll back partial slice progress before retrying cleanly from `start`.
+                with lock:
+                    downloaded -= cursor - start
+                time.sleep(0.4 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+
+    with ThreadPoolExecutor(max_workers=len(ranges), thread_name_prefix="hf-dl") as pool:
+        futures = [pool.submit(fetch_slice, s, e) for s, e in ranges]
+        for fut in futures:
+            fut.result()
+    return total_size
+
+
 def _download_one(
     url: str,
     target: Path,
     digest: str,
     label: str,
+    expected_size: int,
     done_before: int,
     grand_total: int,
     on_progress: ProgressFn | None,
 ) -> int:
+    display = FRIENDLY_NAMES.get(label, label)
     print(f"Downloading {label}", file=sys.stderr, flush=True)
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as out:
         temp = Path(out.name)
     written = 0
     try:
-        with urlopen(url, timeout=180) as src, temp.open("wb") as out:
-            while block := src.read(1024 * 1024):
-                out.write(block)
-                written += len(block)
-                if on_progress:
-                    on_progress(label, done_before + written, grand_total)
+        probed = _probe_range(url) if expected_size >= RANGE_THRESHOLD else None
+        if probed is not None and probed[1] >= RANGE_THRESHOLD:
+            resolved_url, remote_size = probed
+            written = _download_ranged(
+                resolved_url,
+                temp,
+                remote_size,
+                display,
+                done_before,
+                grand_total,
+                on_progress,
+            )
+        else:
+            with urlopen(url, timeout=180) as src, temp.open("wb") as out:
+                while block := src.read(CHUNK_SIZE):
+                    out.write(block)
+                    written += len(block)
+                    if on_progress:
+                        on_progress(display, done_before + written, grand_total)
+        if on_progress and expected_size >= RANGE_THRESHOLD:
+            on_progress(f"Verifying {display}…", done_before + written, grand_total)
         if not verify(temp, digest):
             raise ValueError(f"SHA-256 mismatch for {label}, retry setup")
         temp.replace(target)
@@ -155,9 +273,8 @@ def ensure_models(
         if target.is_file() and verify(target, digest):
             done += size
             if on_progress:
-                on_progress(local_name, done, grand_total)
+                on_progress(FRIENDLY_NAMES.get(local_name, local_name), done, grand_total)
             continue
-        # Prefer the unified Silent Whisper HF mirror if configured, falling back to upstream pinned rev.
         mirror = os.environ.get("SILENT_WHISPER_HF_BASE")
         urls = (
             [f"{mirror}/{local_name}", f"{base}/{remote_name}"]
@@ -167,7 +284,7 @@ def ensure_models(
         last_err = None
         for url in urls:
             try:
-                _download_one(url, target, digest, local_name, done, grand_total, on_progress)
+                _download_one(url, target, digest, local_name, size, done, grand_total, on_progress)
                 last_err = None
                 break
             except Exception as exc:  # noqa: BLE001 - fall back to pinned upstream URL
@@ -178,31 +295,35 @@ def ensure_models(
 
 
 def ensure_all_models(directory: Path = MODELS, on_progress: ProgressFn | None = None) -> None:
-    """Download both visual and SmolLM2-360M English models with unified progress."""
+    """Download both visual and SmolLM2-360M English models with multi-stream acceleration."""
     all_specs = [(BASE, FILES), (ENGLISH_BASE, ENGLISH_FILES)]
-    grand_total = sum(size for _, files in all_specs for _, _, size in files.values())
+    flat = [
+        (base, remote_name, *_spec(remote_name, entry))
+        for base, files in all_specs
+        for remote_name, entry in files.items()
+    ]
+    grand_total = sum(size for _, _, _, _, size in flat)
     done = 0
     directory.mkdir(exist_ok=True, parents=True)
     mirror = f"https://huggingface.co/{HF_REPO}/resolve/main"
-    for base, files in all_specs:
-        for remote_name, (digest, local_name, size) in files.items():
-            target = directory / local_name
-            if target.is_file() and verify(target, digest):
-                done += size
-                if on_progress:
-                    on_progress(local_name, done, grand_total)
-                continue
-            last_err = None
-            for url in (f"{mirror}/{local_name}", f"{base}/{remote_name}"):
-                try:
-                    _download_one(url, target, digest, local_name, done, grand_total, on_progress)
-                    last_err = None
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_err = exc
-            if last_err is not None:
-                raise last_err
+    for base, remote_name, digest, local_name, size in flat:
+        target = directory / local_name
+        if target.is_file() and verify(target, digest):
             done += size
+            if on_progress:
+                on_progress(FRIENDLY_NAMES.get(local_name, local_name), done, grand_total)
+            continue
+        last_err = None
+        for url in (f"{mirror}/{local_name}", f"{base}/{remote_name}"):
+            try:
+                _download_one(url, target, digest, local_name, size, done, grand_total, on_progress)
+                last_err = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        if last_err is not None:
+            raise last_err
+        done += size
 
 
 if __name__ == "__main__":

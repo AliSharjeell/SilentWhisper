@@ -314,17 +314,55 @@ class Session:
 
 
 def _install_models(pool: RuntimePool):
-    last_pct = -1
+    last_emit = 0.0
+    last_name = ""
+    start_time = perf_counter()
+    baseline_done: int | None = None
+    ema_speed = 0.0
+    prev_done = 0
+    prev_time = start_time
 
     def progress(name: str, done: int, total: int):
-        nonlocal last_pct
+        nonlocal last_emit, last_name, baseline_done, ema_speed, prev_done, prev_time
+        now = perf_counter()
+        if baseline_done is None:
+            baseline_done = done
+            prev_done = done
+            prev_time = now
+        dt = now - prev_time
+        if dt >= 0.15 and done > prev_done:
+            inst = (done - prev_done) / dt
+            ema_speed = inst if ema_speed <= 0 else (0.35 * inst + 0.65 * ema_speed)
+            prev_done = done
+            prev_time = now
         pct = min(100, int(done * 100 / max(total, 1)))
-        if pct != last_pct or done == total:
-            last_pct = pct
-            emit("download", file=name, done=done, total=total, pct=pct)
+        if now - last_emit >= 0.12 or name != last_name or done >= total:
+            last_emit = now
+            last_name = name
+            remaining = max(0, total - done)
+            eta = int(remaining / ema_speed) if ema_speed > 50_000 and remaining > 0 else None
+            payload = {
+                "stage": "models",
+                "file": name,
+                "done": done,
+                "total": total,
+                "pct": pct,
+                "speedBps": int(ema_speed),
+            }
+            if eta is not None:
+                payload["etaSec"] = eta
+            emit("download", **payload)
 
     try:
-        emit("download", file="Connecting to HuggingFace…", done=0, total=missing_bytes(), pct=0)
+        emit(
+            "download",
+            stage="models",
+            file="Connecting to HuggingFace…",
+            done=0,
+            total=missing_bytes(),
+            pct=0,
+            speedBps=0,
+        )
         ensure_all_models(on_progress=progress)
         pool.ensure_loaded(announce_loading=True)
     except Exception as exc:  # noqa: BLE001 - report download errors cleanly to onboarding UI

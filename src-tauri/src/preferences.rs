@@ -11,6 +11,8 @@ fn default_unload() -> i32 {
 pub struct Settings {
     pub shortcut: String,
     pub whisper: bool,
+    #[serde(rename = "faintWhisper", default)]
+    pub faint_whisper: bool,
     pub camera: u8,
     pub theme: String,
     pub mirror: bool,
@@ -45,6 +47,7 @@ pub fn load(app: &AppHandle) -> Settings {
         .unwrap_or(Settings {
             shortcut: "Ctrl+Space".into(),
             whisper: false,
+            faint_whisper: false,
             camera: 0,
             theme: "dark".into(),
             mirror: true,

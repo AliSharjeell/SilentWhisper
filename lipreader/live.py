@@ -8,9 +8,10 @@ from threading import Event
 import numpy as np
 
 from .camera import WarmCamera, replay, webcam
+from .faint_whisper import FaintWhisperMonitor, analyze_whisper_acoustics
 from .language import English
-from .model import Reader
-from .stream import Segmenter
+from .model import FPS, Reader
+from .stream import Segmenter, Window
 from .video import sample
 from .vision import Mouth, Tracker
 from .worker import Caption, Decoder
@@ -31,6 +32,7 @@ def listen(
     tracker: Tracker | None = None,
     camera_pool: WarmCamera | None = None,
     keep_camera: bool = False,
+    faint_whisper: bool = False,
 ):
     owned_tracker = tracker is None
     if tracker is None:
@@ -39,6 +41,9 @@ def listen(
         tracker.reset()
     detector = Segmenter(threshold=threshold)
     decoder = Decoder(reader, emit, english)
+    mic = FaintWhisperMonitor() if (faint_whisper and video is None) else None
+    if mic is not None and not mic.start():
+        mic = None
     if video is not None:
         source = replay(video, stop)
     elif camera_pool is not None:
@@ -57,6 +62,21 @@ def listen(
                 rate = (len(times) - 1) / (times[-1] - times[0])
             yield stamp, frame
 
+    def attach_acoustics(window: Window) -> Window:
+        if mic is None or not window.final:
+            return window
+        duration = max(0.35, len(window.crops) / float(FPS))
+        acoustics = analyze_whisper_acoustics(mic.snapshot(duration))
+        return Window(
+            window.crops,
+            window.final,
+            window.start,
+            window.stop,
+            window.whisper,
+            window.audio_hints,
+            acoustics,
+        )
+
     try:
         for timestamp, frame in sample(timed_frames()):
             if stop.is_set():
@@ -71,11 +91,13 @@ def listen(
                 if preview:
                     preview(frame, mouth, detector.active, rate)
             if window:
-                decoder.submit(window, timestamp)
+                decoder.submit(attach_acoustics(window), timestamp)
         window = detector.finish()
         if window:
-            decoder.submit(window, timestamp)
+            decoder.submit(attach_acoustics(window), timestamp)
     finally:
+        if mic is not None:
+            mic.close()
         source.close()
         if owned_tracker:
             tracker.close()

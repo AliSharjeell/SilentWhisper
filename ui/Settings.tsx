@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { Button, SegmentedControl, Switch } from "glisse"
-import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Monitor, Moon, Pencil, Plus, Power, Sun, Timer, Waves, X } from "lucide-react"
+import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Mic, Monitor, Moon, Pencil, Plus, Power, Sun, Timer, Waves, X } from "lucide-react"
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import type { Preferences, Session } from "./engine"
 
@@ -92,9 +92,14 @@ export function Settings({session:s}: {session:Session}) {
         <Recorder session={s}/>
       </Row>
       <Row icon={<Waves/>} label="Whisper mode · Experimental"
-        hint="Detect smaller mouth movements. Accuracy varies.">
+        hint="Detect smaller lip & jaw movements. Video only.">
         <Switch aria-label="Whisper mode" checked={s.settings.whisper} disabled={busy}
           onCheckedChange={whisper => s.save({whisper})}/>
+      </Row>
+      <Row icon={<Mic/>} label="Faint Whisper Boost · Audio-Visual"
+        hint="Off by default. Uses local mic to fuse faint whispers with lip & jaw reading.">
+        <Switch aria-label="Faint Whisper Boost" checked={!!s.settings.faintWhisper} disabled={busy}
+          onCheckedChange={faintWhisper => s.save({faintWhisper})}/>
       </Row>
     </div>
     <h2>Vocabulary</h2>

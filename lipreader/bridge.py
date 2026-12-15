@@ -289,6 +289,7 @@ class Session:
                             tracker=tracker,
                             camera_pool=self.pool.camera,
                             keep_camera=self.pool.unload_minutes != 0,
+                            faint_whisper=bool(req.get("faintWhisper", False)),
                         )
                 finally:
                     if self.writer:

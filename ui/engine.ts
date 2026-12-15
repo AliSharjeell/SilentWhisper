@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 export type Preferences = {
   shortcut: string
   whisper: boolean
+  faintWhisper: boolean
   camera: number
   theme: "light" | "dark" | "system"
   mirror: boolean
@@ -65,7 +66,7 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, whisper: false, mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5
+    shortcut: "", camera: 0, whisper: false, faintWhisper: false, mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5
   })
   const [engine, setEngine] = useState<Engine>({
     ready: false, loaded: false, loading: false, onboarding: false, needsPython: false, needsUv: false,

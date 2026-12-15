@@ -280,6 +280,7 @@ impl Engine {
             "mode": mode,
             "hwnd": hwnd,
             "whisper": settings.whisper,
+            "faintWhisper": settings.faint_whisper,
             "camera": settings.camera,
             "vocabulary": settings.vocabulary,
             "unloadMinutes": settings.unload_minutes

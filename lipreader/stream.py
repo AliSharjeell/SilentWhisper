@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .beam import candidates
+from .faint_whisper import WhisperAcoustics, score_candidate_acoustics
 from .language import English
 from .model import Reader, Word, decode
 from .profile import Profile
@@ -35,6 +36,7 @@ class Window:
     stop: int | None = None
     whisper: bool = False
     audio_hints: tuple[tuple[str, float], ...] = ()
+    acoustics: WhisperAcoustics | None = None
 
     def recognize(self, reader: Reader, english: English | None = None) -> Prediction:
         if hasattr(reader, "predict_features"):
@@ -66,6 +68,12 @@ class Window:
                     elif audio_text:
                         merged[audio_text] = hyps[-1][1] - 0.35 + audio_bonus
                 cand_list = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
+                if self.acoustics is not None and self.acoustics.active:
+                    cand_list = [
+                        (t, sc + score_candidate_acoustics(t, self.acoustics))
+                        for t, sc in cand_list
+                    ]
+                    cand_list.sort(key=lambda kv: kv[1], reverse=True)
                 if english and len(cand_list) > 1:
                     lm_scores = english.scores([t for t, _ in cand_list])
                     if lm_scores is not None:

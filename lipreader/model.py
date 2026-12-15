@@ -9,6 +9,7 @@ import onnxruntime as ort
 
 from .adaptation import Adapter
 from .assets import MODELS, ensure_models
+from .attention import AttentionDecoder
 
 FPS = 25
 SIDE = 88
@@ -48,24 +49,56 @@ def greedy(log_probs: np.ndarray, tokens: list[str]) -> str:
 
 class Reader:
     def __init__(self, threads: int = 8, directory: Path = MODELS):
-        ensure_models(directory)
+        sw2_encoder = directory / "sw2_encoder_ctc.int8.onnx"
+        sw2_decoder = directory / "sw2_decoder_attn.int8.onnx"
+        if not sw2_encoder.is_file():
+            ensure_models(directory)
         self.tokens = json.loads((directory / "tokens.json").read_text(encoding="utf-8"))
         self.adapter = None
+        self.directory = directory
+        self.threads = threads
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         options.add_session_config_entry("session.intra_op.spin_duration_us", "1000")
+        encoder_path = sw2_encoder if sw2_encoder.is_file() else (directory / "lipread_ctc.int8.onnx")
         self.session = ort.InferenceSession(
-            str(directory / "lipread_ctc.int8.onnx"),
+            str(encoder_path),
             sess_options=options,
             providers=["CPUExecutionProvider"],
         )
+        output_names = [o.name for o in self.session.get_outputs()]
+        self.has_features = "enc_feat" in output_names
+        self.attention: AttentionDecoder | None = (
+            AttentionDecoder(self.tokens, sw2_decoder, threads=threads)
+            if (self.has_features and sw2_decoder.is_file())
+            else None
+        )
 
-    def predict(self, crops: np.ndarray) -> np.ndarray:
+    def _prepare(self, crops: np.ndarray) -> np.ndarray:
         if crops.ndim != 3 or crops.shape[1:] != (SIDE, SIDE) or not 1 <= len(crops) <= MAX_FRAMES:
             raise ValueError("Expected 1 to 500 grayscale mouth crops of size 88 x 88")
-        x = (crops.astype(np.float32) / 255.0 - 0.421) / 0.165
-        return self.session.run(["log_probs"], {"video": x[None, None]})[0]
+        return ((crops.astype(np.float32) / 255.0 - 0.421) / 0.165)[None, None]
+
+    def predict_features(self, crops: np.ndarray) -> tuple[np.ndarray | None, np.ndarray]:
+        """Return (enc_feat [1, T, 768] | None, ctc_log_probs [T, V]) in one encoder pass."""
+        video = self._prepare(crops)
+        if self.has_features:
+            enc_feat, log_probs = self.session.run(["enc_feat", "log_probs"], {"video": video})
+            return enc_feat, log_probs
+        return None, self.session.run(["log_probs"], {"video": video})[0]
+
+    def predict(self, crops: np.ndarray) -> np.ndarray:
+        _, log_probs = self.predict_features(crops)
+        return log_probs
+
+    def decode_hybrid(
+        self, enc_feat: np.ndarray, log_probs: np.ndarray, beam_size: int = 4
+    ) -> list[tuple[str, float]]:
+        if self.attention is None or enc_feat is None:
+            return []
+        hyps = self.attention.decode(enc_feat, log_probs, beam_size=beam_size)
+        return [(h.text, h.score) for h in hyps]
 
     def adapt(self, scores: np.ndarray, crops: np.ndarray) -> np.ndarray:
         if self.adapter is None:
@@ -73,7 +106,12 @@ class Reader:
         return self.adapter(scores, crops)
 
     def read(self, crops: np.ndarray) -> str:
-        return greedy(self.predict(crops), self.tokens)
+        enc_feat, log_probs = self.predict_features(crops)
+        if self.attention is not None and enc_feat is not None:
+            hyps = self.attention.decode(enc_feat, log_probs, beam_size=4)
+            if hyps:
+                return hyps[0].text
+        return greedy(log_probs, self.tokens)
 
     def words(self, crops: np.ndarray) -> list[Word]:
         return decode(self.predict(crops), self.tokens)

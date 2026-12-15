@@ -34,14 +34,56 @@ class Window:
     start: int = 0
     stop: int | None = None
     whisper: bool = False
+    audio_hints: tuple[tuple[str, float], ...] = ()
 
     def recognize(self, reader: Reader, english: English | None = None) -> Prediction:
-        log_probs = reader.predict(self.crops)
+        if hasattr(reader, "predict_features"):
+            enc_feat, log_probs = reader.predict_features(self.crops)
+        else:
+            enc_feat, log_probs = None, reader.predict(self.crops)
         if self.whisper:
             log_probs = reader.adapt(log_probs, self.crops)
         stop = self.stop if self.stop is not None else len(self.crops)
         words = [w for w in decode(log_probs, reader.tokens) if self.start <= w.frame < stop]
         ranked = " ".join(w.text for w in words)
+
+        # Hybrid CTC + Attention decoding on finalization (SW 2)
+        if (
+            self.final
+            and enc_feat is not None
+            and getattr(reader, "attention", None) is not None
+            and not self.start
+            and self.stop is None
+        ):
+            hyps = reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
+            if hyps:
+                merged: dict[str, float] = {text: score for text, score in hyps}
+                if ranked and ranked not in merged:
+                    merged[ranked] = hyps[-1][1] - 0.5
+                for audio_text, audio_bonus in self.audio_hints:
+                    if audio_text in merged:
+                        merged[audio_text] += audio_bonus
+                    elif audio_text:
+                        merged[audio_text] = hyps[-1][1] - 0.35 + audio_bonus
+                cand_list = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
+                if english and len(cand_list) > 1:
+                    lm_scores = english.scores([t for t, _ in cand_list])
+                    if lm_scores is not None:
+                        best_idx = int(
+                            np.argmax(
+                                [
+                                    sc + 0.22 * float(lm)
+                                    for (_, sc), lm in zip(cand_list, lm_scores, strict=True)
+                                ]
+                            )
+                        )
+                        ranked = cand_list[best_idx][0]
+                    else:
+                        ranked = cand_list[0][0]
+                else:
+                    ranked = cand_list[0][0]
+                return Prediction(words, ranked)
+
         # Keep drafts fast. At an overlap boundary use word timestamps, so
         # sentence-level reranking cannot bring back an already committed word.
         if english and words and not self.start and self.stop is None:

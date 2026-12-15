@@ -105,7 +105,9 @@ class Window:
                         if not vis_text:
                             ranked = audio_text
                         elif audio_text != vis_text:
-                            vis_per_word = vis_score / max(1, len(vis_text.split()))
+                            # Attention scores are already divided by eff_len**0.45, so divide by
+                            # words**0.55 to restore true per-word log-prob scale against audio_conf.
+                            vis_per_word = vis_score / (max(1, len(vis_text.split())) ** 0.55)
                             lm_bonus_a = 0.0
                             lm_bonus_v = 0.0
                             if english is not None:

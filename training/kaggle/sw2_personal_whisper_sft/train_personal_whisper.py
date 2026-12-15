@@ -34,13 +34,13 @@ TMP_DIR.mkdir(parents=True, exist_ok=True)
 
 HF_CKPT_REPO = "alisharjeell/silent-whisper-v2-checkpoints"
 HF_PERSONAL_DATASET = "alisharjeell/silent-whisper-v2-personal-sft"
-PREV_CKPT_PATH = "faint_whisper_v2/best_faint_whisper.pt"
+PREV_CKPT_PATH = "personal_fw_sft_v1/best_faint_whisper.pt"
 BASE_WHISPER = "openai/whisper-tiny.en"
-HF_PREFIX = "personal_fw_sft_v1"
+HF_PREFIX = "personal_fw_sft_v2"
 SAMPLE_RATE = 16_000
 EPOCHS = int(os.environ.get("SW2_PFW_EPOCHS", "5"))
 BATCH_SIZE = int(os.environ.get("SW2_PFW_BS", "16"))
-LR = float(os.environ.get("SW2_PFW_LR", "8e-6"))
+LR = float(os.environ.get("SW2_PFW_LR", "6e-6"))
 
 
 def get_hf_token() -> str | None:
@@ -172,9 +172,9 @@ def load_all_corpora(token: str | None):
 
     train_items, personal_val, unseen_test = [], [], []
 
-    # 1. Personal real laptop-mic whispers (141 train x8, 41 strictly unseen 10-sentence val!)
-    atar = Path(hf_hub_download(HF_PERSONAL_DATASET, "personal_sft_audio.tar", repo_type="dataset", token=token))
-    p_tr = p_va = 0
+    # 1. Personal SFT v2 real laptop-mic whispers (Pack 1+2 + Pack 3 2-line dev prompts!)
+    atar = Path(hf_hub_download(HF_PERSONAL_DATASET, "personal_sft_v2_audio.tar", repo_type="dataset", token=token))
+    p_tr = p_va = p_dev = 0
     with tarfile.open(atar, "r:") as arch:
         while first := arch.next():
             second, third = arch.next(), arch.next()
@@ -189,10 +189,12 @@ def load_all_corpora(token: str | None):
                 personal_val.append((str(out_p), text))
                 p_va += 1
             else:
-                for _ in range(8):
+                mult = 16 if info.get("is_dev_long") else 6
+                for _ in range(mult):
                     train_items.append((str(out_p), text, "personal"))
                 p_tr += 1
-    print(f"[PFW] Personal laptop whispers: train={p_tr} (x8={p_tr*8}), unseen_10_val={p_va}", flush=True)
+                p_dev += int(bool(info.get("is_dev_long")))
+    print(f"[PFW] Personal v2 whispers: train={p_tr} (dev_long={p_dev}), unseen_val={p_va}", flush=True)
 
     api = HfApi()
     # 2. Hebrish/Whispered-Sentences
@@ -334,7 +336,7 @@ def evaluate_whisper(model, processor, items, device, *, faint_noisy: bool = Fal
             refs.append(normalize_words(text))
         feats = processor.feature_extractor(wavs, sampling_rate=SAMPLE_RATE, return_tensors="pt").input_features.to(device)
         with torch.amp.autocast("cuda", dtype=torch.float16, enabled=device.type == "cuda"):
-            gen = model.generate(feats, max_new_tokens=64, do_sample=False)
+            gen = model.generate(feats, max_new_tokens=96, do_sample=False)
         hyps = processor.batch_decode(gen, skip_special_tokens=True)
         for ref_w, hyp_s in zip(refs, hyps, strict=True):
             e = edit_distance(ref_w, normalize_words(hyp_s))

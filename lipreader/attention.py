@@ -185,7 +185,7 @@ class AttentionDecoder:
         beam_size: int = 4,
         ctc_weight: float = 0.25,
         max_len_ratio: float = 0.45,
-        length_penalty: float = 0.0,
+        length_penalty: float = 0.45,
         pre_beam_factor: int = 4,
     ) -> list[Hypothesis]:
         """Joint Hybrid CTC + Attention beam search with step-by-step CTC prefix scoring."""
@@ -194,9 +194,12 @@ class AttentionDecoder:
         enc_f32 = enc_feat.astype(np.float32, copy=False)
         t_len = enc_f32.shape[1]
         max_steps = max(8, min(120, int(t_len * max_len_ratio) + 4))
+        min_steps = 1
+        cap_norm_len = float(max_steps)
 
-        # Anchor max decoding steps to actual CTC non-blank visual speech activity so
-        # a short 1-word clip ("hello") cannot hallucinate a 10-word LRS3 filler sentence.
+        # Anchor min/max decoding steps and length-norm cap to actual CTC visual activity:
+        # - prevents 1-word early truncations ("please"/"okay") on long 2-line dev prompts
+        # - prevents runaway filler hallucinations on short 1-word clips ("hello")
         if ctc_log_probs is not None and len(ctc_log_probs) > 0:
             arg = np.argmax(ctc_log_probs, axis=-1)
             ctc_emissions = 0
@@ -209,6 +212,13 @@ class AttentionDecoder:
             if ctc_emissions == 0:
                 return []
             max_steps = min(max_steps, max(5, int(ctc_emissions * 2.2) + 3))
+            if ctc_emissions >= 6:
+                min_steps = int(ctc_emissions * 0.45)
+            cap_norm_len = max(2.0, ctc_emissions * 1.25)
+
+        def rank_score(joint_sc: float, seq_len: int) -> float:
+            eff = min(max(1.0, float(seq_len)), cap_norm_len)
+            return joint_sc / (eff**length_penalty)
 
         use_ctc = ctc_log_probs is not None and ctc_weight > 0.0
         scorer = CTCPrefixScorer(ctc_log_probs, eos=self.eos) if use_ctc else None
@@ -221,7 +231,7 @@ class AttentionDecoder:
         ended: list[tuple[float, float, float, list[int]]] = []
         pre_k = min(max(beam_size * pre_beam_factor, 12), self.vocab_size)
 
-        for _ in range(max_steps):
+        for step in range(max_steps):
             if not hyps:
                 break
             batch = len(hyps)
@@ -255,7 +265,7 @@ class AttentionDecoder:
                         (1.0 - ctc_weight) * att_sc + ctc_weight * ctc_sc if use_ctc else att_sc
                     )
                     if tok_i == self.eos:
-                        if len(seq) > 1:
+                        if len(seq) - 1 >= min_steps:
                             ended.append((joint_sc, att_sc, ctc_sc, seq[1:]))
                     else:
                         new_state = (
@@ -267,9 +277,12 @@ class AttentionDecoder:
 
             next_hyps.sort(key=lambda item: item[0], reverse=True)
             hyps = next_hyps[:beam_size]
-            if len(ended) >= beam_size and hyps:
-                best_end = max(ended, key=lambda x: x[0] / (max(1, len(x[3])) ** length_penalty))[0]
-                if hyps[0][0] < best_end - 8.0:
+            if len(ended) >= beam_size and step >= min_steps and hyps:
+                best_end = max(ended, key=lambda x: rank_score(x[0], len(x[3])))
+                if (
+                    rank_score(hyps[0][0], max(len(hyps[0][3]) - 1, int(cap_norm_len)))
+                    < rank_score(best_end[0], len(best_end[3])) - 1.5
+                ):
                     break
 
         if not ended:
@@ -282,8 +295,7 @@ class AttentionDecoder:
             if not text or text in seen:
                 continue
             seen.add(text)
-            norm = max(1, len(seq)) ** length_penalty
-            results.append(Hypothesis(text, tuple(seq), att_sc, ctc_sc, joint_sc / norm))
+            results.append(Hypothesis(text, tuple(seq), att_sc, ctc_sc, rank_score(joint_sc, len(seq))))
 
         results.sort(key=lambda h: h.score, reverse=True)
         return results[:beam_size]

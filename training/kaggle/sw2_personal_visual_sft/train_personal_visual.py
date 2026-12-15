@@ -41,6 +41,7 @@ HF_PERSONAL_DATASET = "alisharjeell/silent-whisper-v2-personal-sft"
 HF_UNSEEN_DATASET = "alisharjeell/silent-whisper-v2-unseen-web"
 BASE_MODEL_REPO = "nguyenvulebinh/auto_avsr_visual_trlrwlrs2lrs3vox2avsp_base"
 PREV_CKPT_PATH = "silent_webcam_v2/best_trainable.pt"
+PREV_V1_CKPT_PATH = "personal_sft_v1/best_trainable.pt"
 LRS3_SHARDS_REPO = "TheNHz/ellipsis-lrs3-B-roicore"
 LRS3_SHARDS_REV = "659df956a0e9ab3d302bcb151dac446bb3b4ca31"
 HEARD_REPO = "eschmechel/heard-lipread-pairs"
@@ -54,12 +55,12 @@ UNIGRAM_URL = (
 TOKENS_URL = "https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx/resolve/main/tokens.json"
 
 ANCHOR_SHARDS = int(os.environ.get("SW2_PSFT_SHARDS", "4"))
-EPOCHS = int(os.environ.get("SW2_PSFT_EPOCHS", "5"))
+EPOCHS = int(os.environ.get("SW2_PSFT_EPOCHS", "4"))
 BATCH_SIZE = int(os.environ.get("SW2_PSFT_BS", "4"))
 GRAD_ACCUM = int(os.environ.get("SW2_PSFT_ACCUM", "4"))
-LR = float(os.environ.get("SW2_PSFT_LR", "2.0e-5"))
+LR = float(os.environ.get("SW2_PSFT_LR", "1.5e-5"))
 CTC_WEIGHT = 0.25
-HF_PREFIX = "personal_sft_v1"
+HF_PREFIX = "personal_sft_v2"
 
 
 def get_hf_token() -> str | None:
@@ -286,13 +287,14 @@ def load_sw2_warm_start(tokens: list[str], token: str | None) -> E2E:
         mapped[nk] = v
     model.load_state_dict(mapped, strict=True)
 
-    # Warm-start from silent_webcam_v2/best_trainable.pt
-    apply_lora(model, rank=16)
-    prev_p = hf_hub_download(HF_CKPT_REPO, PREV_CKPT_PATH, repo_type="model", token=token)
-    prev_sd = torch.load(prev_p, map_location="cpu", weights_only=False)
-    missing, unexpected = model.load_state_dict(prev_sd, strict=False)
-    print(f"[WARM START] Loaded {PREV_CKPT_PATH} (unexpected={len(unexpected)}, total_missing_frozen={len(missing)})", flush=True)
-    merge_lora(model)
+    # Warm-start from silent_webcam_v2 -> personal_sft_v1 chain
+    for ckpt_rel in (PREV_CKPT_PATH, PREV_V1_CKPT_PATH):
+        apply_lora(model, rank=16)
+        prev_p = hf_hub_download(HF_CKPT_REPO, ckpt_rel, repo_type="model", token=token)
+        prev_sd = torch.load(prev_p, map_location="cpu", weights_only=False)
+        missing, unexpected = model.load_state_dict(prev_sd, strict=False)
+        print(f"[WARM START] Loaded {ckpt_rel} (unexpected={len(unexpected)}, frozen_missing={len(missing)})", flush=True)
+        merge_lora(model)
     return model
 
 
@@ -322,11 +324,13 @@ def evaluate_clips(model: E2E, clips, tokens, device, rank: int, ws: int, tag: s
             hyp_a = ""
         else:
             T = enc_f.size(1)
-            max_steps = min(max(8, min(80, int(T * 0.45) + 4)), max(5, int(ctc_em * 2.2) + 3))
+            max_steps = min(max(8, min(120, int(T * 0.45) + 4)), max(5, int(ctc_em * 2.2) + 3))
+            min_steps = int(ctc_em * 0.45) if ctc_em >= 6 else 1
+            cap_norm = max(2.0, ctc_em * 1.25)
             sos = eos = model.eos
             hyps: list[tuple[float, list[int], list[torch.Tensor] | None]] = [(0.0, [sos], None)]
             ended: list[tuple[float, list[int]]] = []
-            for _ in range(max_steps):
+            for step_i in range(max_steps):
                 if not hyps:
                     break
                 B = len(hyps)
@@ -345,18 +349,19 @@ def evaluate_clips(model: E2E, clips, tokens, device, rank: int, ws: int, tag: s
                         tk = int(ti[b, k].item())
                         sc = bs + float(tv[b, k].item())
                         if tk == eos:
-                            if len(sq) > 1:
+                            if len(sq) - 1 >= min_steps:
                                 ended.append((sc, sq[1:]))
                         elif tk > 1:
                             nxt.append((sc, sq + [tk], bc))
                 nxt.sort(key=lambda z: z[0], reverse=True)
                 hyps = nxt[:4]
-                if len(ended) >= 4 and hyps and hyps[0][0] < max(ended, key=lambda z: z[0])[0] - 8.0:
-                    break
+                if len(ended) >= 4 and step_i >= min_steps and hyps:
+                    be = max(ended, key=lambda z: z[0] / (min(max(1.0, float(len(z[1]))), cap_norm) ** 0.45))
+                    if hyps[0][0] / (cap_norm**0.45) < be[0] / (min(max(1.0, float(len(be[1]))), cap_norm) ** 0.45) - 1.5:
+                        break
             if not ended:
                 ended = [(h[0], h[1][1:]) for h in hyps if len(h[1]) > 1]
-            # Unnormalized score (length_penalty = 0.0) matching fixed production decoder!
-            ended.sort(key=lambda z: z[0], reverse=True)
+            ended.sort(key=lambda z: z[0] / (min(max(1.0, float(len(z[1]))), cap_norm) ** 0.45), reverse=True)
             hyp_a = decode_tokens(ended[0][1], tokens) if ended else hyp_c
 
         ec = edit_distance(ref_w, normalize_words(hyp_c))
@@ -400,9 +405,9 @@ def prepare_data(sp, vocab, token: str | None):
 
     train_items, personal_val, silent_test = [], [], []
 
-    # 1. Personal SFT dataset (226 train clips x10, 69 strictly unseen 10-sentence val clips!)
-    ptar = Path(hf_hub_download(HF_PERSONAL_DATASET, "personal_sft_visual.tar", repo_type="dataset", token=token))
-    p_tr = p_va = 0
+    # 1. Personal SFT v2 dataset (Pack 1+2 + Pack 3 2-line dev prompts; 10 Pack1/2 + 1 Dev 2-liner strictly unseen!)
+    ptar = Path(hf_hub_download(HF_PERSONAL_DATASET, "personal_sft_v2_visual.tar", repo_type="dataset", token=token))
+    p_tr = p_va = p_dev = 0
     with tarfile.open(ptar, "r:") as arch:
         while first := arch.next():
             second, third = arch.next(), arch.next()
@@ -420,10 +425,12 @@ def prepare_data(sp, vocab, token: str | None):
                 personal_val.append((str(out_p), text))
                 p_va += 1
             else:
-                for _ in range(10):
+                mult = 20 if info.get("is_dev_long") else 8
+                for _ in range(mult):
                     train_items.append((str(out_p), text, tgt))
                 p_tr += 1
-    print(f"[DATA] Personal SFT: train_unique={p_tr} (x10={p_tr*10}), unseen_10_prompts_val={p_va}", flush=True)
+                p_dev += int(bool(info.get("is_dev_long")))
+    print(f"[DATA] Personal SFT v2: train_unique={p_tr} (dev_long={p_dev}), unseen_val={p_va}", flush=True)
 
     # 2. StormHacks p1+p2 + Confusable-100 (x4) + held-out unseen p3 test
     utar = Path(hf_hub_download(HF_UNSEEN_DATASET, "unseen_silent_webcam.tar", repo_type="dataset", token=token))
@@ -521,7 +528,7 @@ def augment_clip(frames_u8: np.ndarray) -> torch.Tensor:
     if random.random() < 0.50:
         x = torch.flip(x, dims=[-1])
     if random.random() < 0.45 and T >= 14:
-        new_t = max(10, min(220, round(T / random.uniform(0.88, 1.32))))
+        new_t = max(10, min(380, round(T / random.uniform(0.88, 1.32))))
         if new_t != T:
             x = F.interpolate(x[None, None], size=(new_t, H, W), mode="trilinear", align_corners=False)[0, 0]
             T = new_t
@@ -646,6 +653,7 @@ def main() -> None:
             tok_p.write_bytes(urlopen(TOKENS_URL, timeout=60).read())
         hf_hub_download(BASE_MODEL_REPO, "model.safetensors")
         hf_hub_download(HF_CKPT_REPO, PREV_CKPT_PATH, repo_type="model", token=token)
+        hf_hub_download(HF_CKPT_REPO, PREV_V1_CKPT_PATH, repo_type="model", token=token)
         hf_hub_download(LRS3_TEST_REPO, LRS3_TEST_FILE, repo_type="dataset")
     barrier(ws)
 

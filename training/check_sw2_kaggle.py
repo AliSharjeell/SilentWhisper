@@ -46,8 +46,8 @@ def main() -> None:
             data = json.loads(path.read_text(encoding="utf-8"))
             print(f"--- {remote} ---")
             print(json.dumps(data, indent=2))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            print(f"--- {remote} (pending: {type(exc).__name__}) ---")
 
 
 if __name__ == "__main__":

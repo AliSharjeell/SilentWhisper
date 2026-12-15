@@ -1,5 +1,5 @@
 {
-  "id": "alisharjeell/sw2-personal-whisper-sft",
+  "id": "alisharjeell/sw2-personal-faint-whisper-sft",
   "title": "SW2 Personal Faint Whisper SFT",
   "code_file": "train_personal_whisper.py",
   "language": "python",

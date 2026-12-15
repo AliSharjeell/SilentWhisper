@@ -46,6 +46,8 @@ pub struct Engine {
     pub stopping: bool,
     pub generation: u64,
     failure: Option<String>,
+    cameras: Vec<Value>,
+    microphones: Vec<Value>,
 }
 
 pub type Shared = Mutex<Engine>;
@@ -243,8 +245,23 @@ impl Engine {
             "repo": HF_REPO,
             "mode": self.mode,
             "stopping": self.stopping,
-            "failure": self.failure
+            "failure": self.failure,
+            "modelName": "Silent Whisper 2"
         })
+    }
+
+    pub fn devices(&self) -> Value {
+        json!({
+            "cameras": self.cameras,
+            "microphones": self.microphones
+        })
+    }
+
+    pub fn request_devices(&mut self) -> Result<(), String> {
+        if self.child.is_none() {
+            return Ok(());
+        }
+        self.write(json!({"action": "list_devices"}))
     }
 
     fn write(&mut self, msg: Value) -> Result<(), String> {
@@ -279,9 +296,10 @@ impl Engine {
             "action": "start",
             "mode": mode,
             "hwnd": hwnd,
-            "whisper": settings.whisper,
+            "whisper": false,
             "faintWhisper": settings.faint_whisper,
             "camera": settings.camera,
+            "microphone": settings.microphone,
             "vocabulary": settings.vocabulary,
             "unloadMinutes": settings.unload_minutes
         }))?;
@@ -345,6 +363,14 @@ fn receive(app: &AppHandle, event: Value) {
         let shared = app.state::<Shared>();
         let mut engine = shared.lock().unwrap();
         match event["type"].as_str() {
+            Some("devices") => {
+                if let Some(cams) = event["cameras"].as_array() {
+                    engine.cameras = cams.clone();
+                }
+                if let Some(mics) = event["microphones"].as_array() {
+                    engine.microphones = mics.clone();
+                }
+            }
             Some("onboarding") => {
                 engine.onboarding = true;
                 engine.needs_python = event["needsPython"].as_bool().unwrap_or(false);

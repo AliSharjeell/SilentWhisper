@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 from .assets import MODELS
+from .devices import resolve_microphone_device
 
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 10.0
@@ -134,36 +136,81 @@ def score_candidate_acoustics(text: str, acoustics: WhisperAcoustics) -> float:
 class FaintWhisperMonitor:
     """In-memory 16 kHz local microphone ring buffer; never writes audio to disk."""
 
-    def __init__(self, sample_rate: int = SAMPLE_RATE, max_seconds: float = MAX_SECONDS):
+    def __init__(
+        self,
+        sample_rate: int = SAMPLE_RATE,
+        max_seconds: float = MAX_SECONDS,
+        device: str | int | None = None,
+    ):
         self.sample_rate = sample_rate
         self.max_samples = int(sample_rate * max_seconds)
+        self.device = device
         self._lock = threading.Lock()
         self._chunks: deque[np.ndarray] = deque()
         self._buffered = 0
         self._stream = None
 
+    def _open_stream(self, sd, device_index: int | None, input_rate: int):
+        ratio = input_rate / float(self.sample_rate)
+
+        def callback(indata, _frames, _time, _status):
+            mono = np.asarray(indata[:, 0], dtype=np.float32)
+            if input_rate != self.sample_rate and mono.size > 1:
+                out_len = max(1, round(mono.size / ratio))
+                xp = np.linspace(0.0, 1.0, mono.size, dtype=np.float32)
+                xnew = np.linspace(0.0, 1.0, out_len, dtype=np.float32)
+                mono = np.interp(xnew, xp, mono).astype(np.float32)
+            else:
+                mono = mono.copy()
+            with self._lock:
+                self._chunks.append(mono)
+                self._buffered += len(mono)
+                while self._buffered > self.max_samples and self._chunks:
+                    dropped = self._chunks.popleft()
+                    self._buffered -= len(dropped)
+
+        blocksize = max(256, round(input_rate * 0.05))
+        stream = sd.InputStream(
+            device=device_index,
+            samplerate=input_rate,
+            channels=1,
+            dtype="float32",
+            blocksize=blocksize,
+            callback=callback,
+        )
+        stream.start()
+        return stream
+
     def start(self) -> bool:
         try:
             import sounddevice as sd
 
-            def callback(indata, _frames, _time, _status):
-                mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
-                with self._lock:
-                    self._chunks.append(mono)
-                    self._buffered += len(mono)
-                    while self._buffered > self.max_samples and self._chunks:
-                        dropped = self._chunks.popleft()
-                        self._buffered -= len(dropped)
+            if isinstance(self.device, int):
+                device_index: int | None = self.device
+            elif isinstance(self.device, str) and self.device.strip():
+                device_index = resolve_microphone_device(self.device)
+            else:
+                device_index = None
 
-            self._stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=1,
-                dtype="float32",
-                blocksize=800,
-                callback=callback,
-            )
-            self._stream.start()
-            return True
+            # Try requested device (then OS default fallback if unplugged/busy)
+            candidates: list[int | None] = [device_index]
+            if device_index is not None:
+                candidates.append(None)
+
+            for cand in candidates:
+                rates = [self.sample_rate]
+                with suppress(Exception):
+                    info = sd.query_devices(cand, "input")
+                    native = round(float(info.get("default_samplerate", 0)))
+                    if native > 0 and native not in rates:
+                        rates.append(native)
+                for rate in rates:
+                    try:
+                        self._stream = self._open_stream(sd, cand, rate)
+                        return True
+                    except (OSError, RuntimeError, ValueError):
+                        self._stream = None
+            return False
         except (OSError, RuntimeError, ImportError):
             self._stream = None
             return False

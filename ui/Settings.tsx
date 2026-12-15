@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
 import { Button, SegmentedControl, Switch } from "glisse"
-import { BookOpen, Camera, ChevronDown, FlipHorizontal2, Keyboard, Mic, Monitor, Moon, Pencil, Plus, Power, Sun, Timer, Waves, X } from "lucide-react"
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import {
+  BookOpen, Camera, ChevronDown, Download, FlipHorizontal2, Keyboard, LoaderCircle,
+  Mic, Monitor, Moon, Pencil, Plus, Power, RefreshCw, Sparkles, Sun, Timer, X
+} from "lucide-react"
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import type { Preferences, Session } from "./engine"
 
 export function Keys({shortcut}: {shortcut:string}) {
@@ -85,16 +88,46 @@ function Vocabulary({session:s}: {session:Session}) {
 
 export function Settings({session:s}: {session:Session}) {
   const busy = !!s.engine.mode
+  const cameras = s.devices.cameras
+  const microphones = s.devices.microphones
+  const u = s.appUpdate
+
+  useEffect(() => {
+    s.refreshDevices()
+  }, [])
+
+  const defaultMic = microphones.find(m => m.isDefault) || microphones[0]
+  const selectedCamera = cameras.some(c => c.index === s.settings.camera)
+    ? s.settings.camera
+    : (cameras[0]?.index ?? 0)
+  const selectedMic = s.settings.microphone && microphones.some(m => m.name === s.settings.microphone)
+    ? s.settings.microphone
+    : ""
+
+  const updateBusy = u.status === "checking" || u.status === "downloading" || u.status === "installing"
+  const hasUpdate = !!u.latestVersion && ["available", "downloading", "ready"].includes(u.status)
+
+  const updateHint = u.status === "checking"
+    ? "Checking GitHub releases…"
+    : u.status === "downloading"
+      ? `Downloading v${u.latestVersion} (${u.downloadPct}%)…`
+      : u.status === "installing"
+        ? `Installing v${u.latestVersion}…`
+        : u.status === "ready"
+          ? `v${u.latestVersion} downloaded and ready to install.`
+          : u.status === "available"
+            ? `v${u.latestVersion} is available (currently v${u.currentVersion}).`
+            : u.status === "up_to_date"
+              ? `You're on the latest version (v${u.currentVersion}).`
+              : u.status === "error" && u.error
+                ? u.error
+                : `Current version v${u.currentVersion} · checks GitHub automatically.`
+
   return <div className="settings">
     <h2>Dictation</h2>
     <div className="group">
       <Row icon={<Keyboard/>} label="Global shortcut" hint="Press once to start and again to finish.">
         <Recorder session={s}/>
-      </Row>
-      <Row icon={<Waves/>} label="Whisper mode · Experimental"
-        hint="Detect smaller lip & jaw movements. Video only.">
-        <Switch aria-label="Whisper mode" checked={s.settings.whisper} disabled={busy}
-          onCheckedChange={whisper => s.save({whisper})}/>
       </Row>
       <Row icon={<Mic/>} label="Faint Whisper Boost · Audio-Visual"
         hint="Off by default. Uses local mic to fuse faint whispers with lip & jaw reading.">
@@ -102,21 +135,62 @@ export function Settings({session:s}: {session:Session}) {
           onCheckedChange={faintWhisper => s.save({faintWhisper})}/>
       </Row>
     </div>
+
     <h2>Vocabulary</h2>
     <Vocabulary session={s}/>
-    <h2>Camera</h2>
+
+    <div className="section-head">
+      <h2>Camera &amp; Microphone</h2>
+      <button className="refresh-btn" title="Refresh detected devices" disabled={busy}
+        onClick={() => s.refreshDevices()}>
+        <RefreshCw size={13}/> Refresh
+      </button>
+    </div>
     <div className="group">
-      <Row icon={<Camera/>} label="Video source" hint="Choose the camera index to use next time.">
-        <div className="select"><select aria-label="Video source" disabled={busy} value={s.settings.camera}
-          onChange={e => s.save({camera:Number(e.target.value)})}>
-          {Array.from({length:10}, (_,id) => <option key={id} value={id}>{id === 0 ? "Default camera" : "Camera " + id}</option>)}
-        </select><ChevronDown size={14}/></div>
+      <Row icon={<Camera/>} label="Camera" hint="Only cameras detected by Windows are listed.">
+        <div className="select">
+          <select aria-label="Camera" disabled={busy || cameras.length === 0} value={selectedCamera}
+            onChange={e => s.save({camera:Number(e.target.value)})}>
+            {cameras.length === 0 ? (
+              <option value={0}>No camera detected</option>
+            ) : (
+              cameras.map(cam => (
+                <option key={cam.index} value={cam.index}>
+                  {cam.name}{cam.isDefault ? " (Default)" : ""}
+                </option>
+              ))
+            )}
+          </select>
+          <ChevronDown size={14}/>
+        </div>
+      </Row>
+      <Row icon={<Mic/>} label="Microphone" hint="Used only when Faint Whisper Boost is enabled.">
+        <div className="select">
+          <select aria-label="Microphone" disabled={busy || microphones.length === 0} value={selectedMic}
+            onChange={e => s.save({microphone:e.target.value})}>
+            {microphones.length === 0 ? (
+              <option value="">No microphone detected</option>
+            ) : (
+              <>
+                <option value="">
+                  {defaultMic ? `Default (${defaultMic.name})` : "System default"}
+                </option>
+                {microphones.map(mic => (
+                  <option key={mic.name} value={mic.name}>
+                    {mic.name}
+                  </option>
+                ))}
+              </>
+            )}
+          </select>
+          <ChevronDown size={14}/>
+        </div>
       </Row>
       <Row icon={<FlipHorizontal2/>} label="Mirror preview" hint="Only changes the image you see.">
         <Switch aria-label="Mirror preview" checked={s.settings.mirror}
           onCheckedChange={mirror => s.save({mirror})}/>
       </Row>
-      <Row icon={<Timer/>} label="Unload camera & model"
+      <Row icon={<Timer/>} label="Unload camera &amp; model"
         hint="Keep warm for fast shortcuts, then release when unused.">
         <div className="select"><select aria-label="Unload delay" disabled={busy}
           value={s.settings.unloadMinutes}
@@ -130,6 +204,36 @@ export function Settings({session:s}: {session:Session}) {
         </select><ChevronDown size={14}/></div>
       </Row>
     </div>
+
+    <h2>Updates</h2>
+    <div className="group">
+      <Row icon={<Sparkles/>} label="Silent Whisper updates" hint={updateHint}>
+        <div className="update-row-actions">
+          {hasUpdate && (
+            <Button
+              icon={u.readyToInstall ? <RefreshCw size={15}/> : <Download size={15}/>}
+              disabled={busy || u.status === "downloading" || u.status === "installing"}
+              onClick={() => s.setUpdatePopupOpen(true)}
+            >
+              {u.readyToInstall ? `Install v${u.latestVersion}` : `Update v${u.latestVersion}`}
+            </Button>
+          )}
+          <Button
+            icon={u.status === "checking" ? <LoaderCircle size={15} className="spin"/> : <RefreshCw size={15}/>}
+            disabled={updateBusy}
+            onClick={() => s.checkForUpdates()}
+          >
+            {u.status === "checking" ? "Checking…" : "Check for updates"}
+          </Button>
+        </div>
+      </Row>
+      <Row icon={<Download/>} label="Automatic updates"
+        hint="Check GitHub every 2 hours and pre-download new releases automatically.">
+        <Switch aria-label="Automatic updates" checked={s.settings.autoUpdate}
+          onCheckedChange={autoUpdate => s.save({autoUpdate})}/>
+      </Row>
+    </div>
+
     <h2>Appearance</h2>
     <div className="group">
       <Row icon={<Sun/>} label="Theme" hint="Light, dark or match Windows."><Theme session={s}/></Row>

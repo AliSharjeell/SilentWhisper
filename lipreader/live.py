@@ -33,6 +33,7 @@ def listen(
     camera_pool: WarmCamera | None = None,
     keep_camera: bool = False,
     faint_whisper: bool = False,
+    microphone: str = "",
 ):
     owned_tracker = tracker is None
     if tracker is None:
@@ -41,7 +42,7 @@ def listen(
         tracker.reset()
     detector = Segmenter(threshold=threshold)
     decoder = Decoder(reader, emit, english)
-    mic = FaintWhisperMonitor() if (faint_whisper and video is None) else None
+    mic = FaintWhisperMonitor(device=microphone or None) if (faint_whisper and video is None) else None
     if mic is not None and not mic.start():
         mic = None
     whisper_asr = FaintWhisperASR() if mic is not None else None

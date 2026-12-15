@@ -12,6 +12,7 @@ import cv2
 
 from .assets import HF_REPO, ROOT, ensure_all_models, missing_bytes, models_ready
 from .camera import WarmCamera
+from .devices import list_devices
 from .dictation import Paragraph, correct_test, local_profile
 from .language import English
 from .live import listen
@@ -229,7 +230,7 @@ class Session:
     def __init__(self, pool: RuntimePool, request):
         self.pool = pool
         self.terms = Terms(request.get("vocabulary", []))
-        self.text = Paragraph(local_profile(request["whisper"]), self.terms)
+        self.text = Paragraph(local_profile(False), self.terms)
         self.can_learn = False
         self.stop = threading.Event()
         self.request = request
@@ -285,11 +286,12 @@ class Session:
                             camera=req["camera"],
                             video=REPLAY if req["mode"] == "replay" else None,
                             preview=self.preview,
-                            whisper=lambda: req["whisper"],
+                            whisper=lambda: False,
                             tracker=tracker,
                             camera_pool=self.pool.camera,
                             keep_camera=self.pool.unload_minutes != 0,
                             faint_whisper=bool(req.get("faintWhisper", False)),
+                            microphone=str(req.get("microphone", "") or ""),
                         )
                 finally:
                     if self.writer:
@@ -305,7 +307,7 @@ class Session:
         if not self.can_learn:
             return
         try:
-            if correct_test(self.request["mode"], self.request["whisper"], self.text, text):
+            if correct_test(self.request["mode"], False, self.text, text):
                 self.can_learn = False
                 emit("learned")
             else:
@@ -378,6 +380,7 @@ def main():
     cv2.setNumThreads(1)
     pool = RuntimePool()
     installer: threading.Thread | None = None
+    emit("devices", **list_devices())
     if models_ready():
         pool.ensure_loaded(announce_loading=False)
     else:
@@ -390,6 +393,9 @@ def main():
                 if installer is None or not installer.is_alive():
                     installer = threading.Thread(target=_install_models, args=(pool,), daemon=True)
                     installer.start()
+            elif request["action"] == "list_devices":
+                active_session = current is not None and current.thread.is_alive()
+                emit("devices", **list_devices(refresh=not active_session))
             elif request["action"] == "stop":
                 if current:
                     current.stop.set()

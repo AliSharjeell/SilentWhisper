@@ -4,14 +4,15 @@ import { useEffect, useState } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Switch } from "glisse"
 import {
-  AudioLines, CircleAlert, Cpu, Globe2, Keyboard, Minus, Settings2,
-  Square, Waves, X
+  AudioLines, CircleAlert, Cpu, Globe2, Keyboard, Mic, Minus, Settings2,
+  Square, X
 } from "lucide-react"
 import { useEngine } from "./engine"
 import { Settings, Keys, Recorder, Theme } from "./Settings"
 import { Onboarding } from "./Onboarding"
 import { Studio } from "./Studio"
 import { Notch } from "./Notch"
+import { SidebarUpdatePill, UpdateModal } from "./UpdateModal"
 import logoUrl from "../docs/logo.png"
 import "./style.css"
 
@@ -29,6 +30,16 @@ function App() {
   useEffect(() => {
     if (e.mode) setPage(0)
   }, [e.mode])
+  const modelName = e.modelName || "Silent Whisper 2"
+  const modelSubtitle = e.failure
+    ? "Offline"
+    : e.onboarding
+      ? "Setup required"
+      : !e.ready || e.loading
+        ? "Loading…"
+        : e.loaded
+          ? "On this device"
+          : "Sleeping · wakes on shortcut"
   return <div className="shell">
     <aside>
       <div className="sidebar">
@@ -42,20 +53,19 @@ function App() {
             {i === 0 && !!e.mode && <i className="dot"/>}
           </button>)}</nav>
         <div className="spacer" data-tauri-drag-region/>
+        <SidebarUpdatePill session={s}/>
         <div className="quick">
-          <div><Waves size={17}/> Whisper mode
-            <Switch aria-label="Whisper mode" title="Experimental small-motion detection"
-              disabled={!!e.mode} checked={p.whisper} onCheckedChange={whisper => s.save({whisper})}/></div>
+          <div><Mic size={17}/> Faint Whisper Boost
+            <Switch aria-label="Faint Whisper Boost" title="Optional local mic boost for faint whispers"
+              disabled={!!e.mode} checked={!!p.faintWhisper}
+              onCheckedChange={faintWhisper => s.save({faintWhisper})}/></div>
           <div><Keyboard size={17}/> Dictation shortcut</div>
           <Recorder session={s}/>
         </div>
         <div className="model"><div className="chip"><Cpu size={18}/>
           <i className={"dot" + (e.ready && e.loaded && !e.loading ? "" : " idle")}/></div>
-          <div><strong>{e.failure ? "Model offline" : e.onboarding ? "Setup required" :
-            !e.ready || e.loading ? "Loading model…" :
-            e.loaded ? "Model ready" : "Model sleeping"}</strong>
-            <small>{e.onboarding ? "Pull from HuggingFace" :
-              e.ready && !e.loaded && !e.loading ? "Wakes on shortcut" : "On this device"}</small></div>
+          <div><strong>{modelName}</strong>
+            <small>{modelSubtitle}</small></div>
         </div>
         <Theme session={s}/>
       </div>
@@ -82,6 +92,7 @@ function App() {
         {e.onboarding ? <Onboarding session={s}/> : page === 1 ? <Settings session={s}/> : <Studio session={s}/>}
       </div>
     </main>
+    <UpdateModal session={s}/>
   </div>
 }
 

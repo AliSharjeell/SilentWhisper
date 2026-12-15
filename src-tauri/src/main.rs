@@ -2,9 +2,11 @@
 
 mod engine;
 mod preferences;
+mod updater;
 
 use engine::{broadcast, Shared};
 use preferences::Settings;
+use updater::SharedUpdater;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::{
@@ -67,8 +69,18 @@ fn notch(app: &AppHandle, target: isize) -> tauri::Result<()> {
 #[tauri::command]
 fn snapshot(app: AppHandle) -> Value {
     let prefs = app.state::<Mutex<Settings>>().lock().unwrap().clone();
-    let engine = app.state::<Shared>().lock().unwrap().info();
-    json!({"settings":prefs, "engine":engine})
+    let (engine, devices) = {
+        let shared = app.state::<Shared>();
+        let guard = shared.lock().unwrap();
+        (guard.info(), guard.devices())
+    };
+    let update = app.state::<SharedUpdater>().lock().unwrap().snapshot();
+    json!({"settings":prefs, "engine":engine, "devices":devices, "update":update})
+}
+
+#[tauri::command]
+fn list_devices(app: AppHandle) -> Result<(), String> {
+    app.state::<Shared>().lock().unwrap().request_devices()
 }
 
 #[tauri::command]
@@ -149,6 +161,8 @@ fn main() {
             let prefs = preferences::load(app.handle());
             preferences::apply_theme(app.handle(), &prefs.theme);
             app.manage(Mutex::new(prefs));
+            let version = app.package_info().version.to_string();
+            app.manage(SharedUpdater::new(updater::UpdateState::new(version)));
             let menu = MenuBuilder::new(app)
                 .text("show", "Open Silent Whisper")
                 .separator()
@@ -176,12 +190,17 @@ fn main() {
                 })
                 .build(app)?;
             engine::launch(app.handle().clone());
+            updater::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
             preferences::save,
             install_models,
+            list_devices,
+            updater::update_status,
+            updater::check_for_updates,
+            updater::install_update,
             correct,
             test,
             stop,

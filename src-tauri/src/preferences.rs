@@ -7,19 +7,28 @@ fn default_unload() -> i32 {
     5
 }
 
+fn default_auto_update() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Settings {
     pub shortcut: String,
+    #[serde(default)]
     pub whisper: bool,
     #[serde(rename = "faintWhisper", default)]
     pub faint_whisper: bool,
     pub camera: u8,
+    #[serde(default)]
+    pub microphone: String,
     pub theme: String,
     pub mirror: bool,
     #[serde(default)]
     pub vocabulary: Vec<String>,
     #[serde(rename = "unloadMinutes", default = "default_unload")]
     pub unload_minutes: i32,
+    #[serde(rename = "autoUpdate", default = "default_auto_update")]
+    pub auto_update: bool,
 }
 
 pub fn apply_theme(app: &AppHandle, theme: &str) {
@@ -49,11 +58,15 @@ pub fn load(app: &AppHandle) -> Settings {
             whisper: false,
             faint_whisper: false,
             camera: 0,
+            microphone: String::new(),
             theme: "dark".into(),
             mirror: true,
             vocabulary: Vec::new(),
             unload_minutes: default_unload(),
+            auto_update: default_auto_update(),
         });
+    // Legacy Whisper mode is retired and hidden from the UI.
+    settings.whisper = false;
     let requested = settings.shortcut.clone();
     settings.shortcut = [
         requested.as_str(),
@@ -69,7 +82,8 @@ pub fn load(app: &AppHandle) -> Settings {
 }
 
 #[tauri::command]
-pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+pub fn save(app: AppHandle, mut settings: Settings) -> Result<Settings, String> {
+    settings.whisper = false;
     if settings.vocabulary.len() > 256
         || settings.vocabulary.iter().any(|word| {
             !(2..=48).contains(&word.len())
@@ -84,7 +98,8 @@ pub fn save(app: AppHandle, settings: Settings) -> Result<Settings, String> {
             "Use up to 256 English terms, each with 2–48 characters and up to four words.".into(),
         );
     }
-    if settings.camera > 9
+    if settings.camera > 32
+        || settings.microphone.len() > 256
         || !matches!(settings.theme.as_str(), "light" | "dark" | "system")
         || !matches!(settings.unload_minutes, -1 | 0 | 1 | 5 | 15 | 30)
     {

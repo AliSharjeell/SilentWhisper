@@ -544,9 +544,7 @@ def main() -> None:
         stage = 1 if epoch < STAGE1_EPOCHS else 2
         # Stage 1: Projector only; Stage 2: Projector + SmolLM2 LoRA
         for name, p in model.named_parameters():
-            if name.startswith("projector."):
-                p.requires_grad_(True)
-            elif stage == 2 and ("lora_a" in name or "lora_b" in name):
+            if name.startswith("projector.") or (stage == 2 and ("lora_a" in name or "lora_b" in name)):
                 p.requires_grad_(True)
             else:
                 p.requires_grad_(False)

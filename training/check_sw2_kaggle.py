@@ -10,6 +10,9 @@ from huggingface_hub import HfApi, hf_hub_download
 
 HF_REPO = "alisharjeell/silent-whisper-v2-checkpoints"
 KERNELS = [
+    "alisharjeell/sw2-faint-whisper-asr",
+    "alisharjeell/sw2-smollm2-ger",
+    "alisharjeell/sw2-silent-webcam-ft",
     "alisharjeell/sw2-hybrid-ctc-attention-train",
     "alisharjeell/sw2-vsr-llm-train",
 ]
@@ -37,9 +40,12 @@ def main() -> None:
 
     print("\n=== Latest Metrics ===")
     for remote in [
-        "hybrid_v2_bnfix/baseline_metrics.json",
+        "faint_whisper_v2/baseline_metrics.json",
+        "faint_whisper_v2/train_metrics.json",
+        "ger_v2/train_metrics.json",
+        "silent_webcam_v2/baseline_metrics.json",
+        "silent_webcam_v2/train_metrics.json",
         "hybrid_v2_bnfix/train_metrics.json",
-        "vsr_llm_v2/train_metrics.json",
     ]:
         try:
             path = Path(hf_hub_download(HF_REPO, remote))

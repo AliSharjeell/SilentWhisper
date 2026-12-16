@@ -70,7 +70,7 @@ Boost first appeared in v2. The personal results above come from an earlier eval
 
 ## How It Works
 
-**From lips to text.** Mouth words silently — or breathe a barely-audible whisper — in a noisy café, a quiet library, a shared office, or late at night. A floating macOS-style notch drops down at the top of your screen, decodes locally on CPU, and types directly into whatever app you have focused.
+**From lips to text.** Face your webcam and mouth the words you want to type. The floating notch shows a draft while Silent Whisper updates the focused text field. Faint Whisper Boost is on by default. Turn it off before starting a session to use the camera alone.
 
 <div align="center">
   <a href="https://kespora.co/#how-it-works">
@@ -82,7 +82,9 @@ Boost first appeared in v2. The personal results above come from an earlier eval
 | :---: | --- | --- |
 | **01** | **Press `Ctrl + Space`** | Click into any text field (chat, email, docs, coding agent, terminal) and press your global shortcut. The non-focus-stealing notch drops down from the top of your screen. |
 | **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw and Silent Whisper 2 streams live drafts locally on CPU. |
-| **03** | **Watch words appear** | Text flows straight into your focused window. Brief pauses finalize with **Hybrid CTC + 6-Layer Attention + Faint Whisper Boost + SmolLM2-360M**; press the shortcut again to finish. |
+| **03** | **Watch words appear** | Drafts can change as the model sees more of the phrase. Pause to finish a phrase or press the shortcut again to finish the paragraph. |
+
+**Tip for v2.0.0** — For long messages, pause briefly between phrases. During continuous speech the app can fall back to its first-pass prediction when a window fills. The [2.1 plan](docs/silent-whisper-2.1.md#implementation) addresses this behavior.
 
 ---
 
@@ -115,25 +117,26 @@ Double-click **`Start Webcam to Text.cmd`** (or run `.\scripts\install-shortcut.
 
 ## Architecture
 
-Silent Whisper 2 pairs a native **Tauri (Rust + React)** desktop shell with a warm **Python + ONNX Runtime** multimodal decoder communicating over a private local JSON pipe.
+The Windows app uses Tauri, Rust and React. A local Python process runs the recognition models with ONNX Runtime and sends drafts and final text to the desktop app.
 
 ```mermaid
-flowchart LR
-    A["Laptop Webcam (25 FPS)"] --> B["MediaPipe Lip + Jaw Mesh"]
-    B --> C["88x88 Stabilized Crop + CLAHE"]
-    C --> D["Jaw+Lip Motion Endpointing"]
-    D --> E["SW 2 Conformer Encoder + CTC (INT8 ONNX)"]
-    E --> F["6-Layer Attention + Watanabe CTC Prefix"]
-    M["Optional Local Mic (In-Memory Ring)"] --> W["180 Hz HPF + Fricative DSP"]
-    W --> FA["39M Faint-Whisper-Tiny (INT8 ONNX)"]
-    F --> AV["SmolLM2-360M Confidence-Calibrated AV Fusion"]
-    FA --> AV
-    AV --> G["Floating Top Notch + Focused Windows App (UIA)"]
+flowchart TD
+    A["Webcam sampled at 25 Hz"] --> B["MediaPipe lip and jaw tracking"]
+    B --> C["88 x 88 mouth crops and motion detection"]
+    C --> D["Conformer encoder and CTC"]
+    D --> E["Live draft or overlap fallback"]
+    D --> F["Full phrase with six-layer attention and English scoring"]
+    M["Optional local microphone"] --> W["Whisper audio processing and tiny.en"]
+    F --> AV["Choose a supported transcript"]
+    W --> AV
+    E --> G["Notch and focused text field"]
+    AV --> G
 ```
 
-- **Visual Backbone (`sw2_encoder_ctc.int8.onnx` + `sw2_decoder_attn.int8.onnx`):** Fine-tuned 12-layer Conformer encoder + 6-layer Transformer Attention decoder with Watanabe in-beam CTC prefix scoring, CTC silence gate, and CTC-capped length normalization (`per_channel=True` INT8 with FP32 output heads).
-- **Faint Whisper Boost (`sw2_faint_whisper_encoder/decoder.int8.onnx`):** Fine-tuned 39M `whisper-tiny.en` trained on real laptop-mic whispers (`Hebrish/Whispered-Sentences`, `ylacombe/expresso`, and real laptop-mic calibration clips) with pure-NumPy 180 Hz HPF + 1.5–6.5 kHz fricative boost, repetition-loop breaker, and SmolLM2-guided confidence fusion. **ON by default**; toggle OFF in the sidebar anytime for pure camera-only mode.
-- **Language Rescoring (`smollm2_360m_int8.onnx`):** Local 360M INT8 language model conditioned on rolling context plus a 131,290-word spoken-English, coding-agent, and gaming lexicon (`lipreader/spoken-en.npz`).
+- **Camera.** Lip and jaw movement helps detect when a phrase starts and ends. The fine-tuned visual encoder predicts words from the sequence of mouth crops. A fast decoder called CTC supplies the first pass.
+- **Final pass.** For complete, untrimmed phrases, a six-layer attention decoder compares several possible readings. SmolLM2-360M scores alternatives using recent text. The [streaming code](lipreader/stream.py) uses timestamped first-pass words at overlap boundaries.
+- **Faint Whisper Boost.** A 39M-parameter whisper model processes microphone audio locally. When it has enough evidence, v2 chooses between complete audio and visual transcripts. The [v3 proposal](docs/silent-whisper-3.md#architecture) explores combining evidence within a phrase.
+- **Typing.** The [desktop bridge](lipreader/bridge.py) sends revisions to the notch and, in live mode, to the focused editor. Use test mode to try recognition without typing into another application.
 
 ---
 
@@ -160,9 +163,9 @@ The next model will be evaluated on unseen speakers, spontaneous paragraphs, noi
 
 ## Privacy
 
-- **100% local on CPU:** After the one-time SHA-256 verified model pull from HuggingFace, all lip reading, faint-whisper audio DSP, and LLM rescoring run offline on your PC.
-- **Nothing recorded or uploaded:** Camera frames and (when Faint Whisper Boost is on) the in-memory 16 kHz audio ring buffer are never written to disk or sent anywhere.
-- **Instant camera-only toggle:** Flip **Faint Whisper Boost** off in the sidebar anytime and Silent Whisper never opens your microphone.
+- **Local inference.** Once the models are installed, recognition runs offline on your computer. Model downloads and app update checks use the network.
+- **Ordinary dictation.** Camera frames and optional microphone audio are processed in memory. Disable Faint Whisper Boost before starting a session to keep the microphone closed.
+- **Training and calibration.** The [SFT Lab](lipreader/lab.py) saves intentional recordings locally, including mouth crops, landmarks, transcripts and optional audio. Keep those files private. The lab runs separately from normal dictation.
 
 ---
 

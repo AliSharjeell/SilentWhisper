@@ -25,11 +25,24 @@ A local diagnostic replayed 73 validation takes from one speaker using saved mou
 | Short whispers, 41 takes of 10 prompts | 125 / 237 | 99 / 237 | 55 / 237 | 45 / 237 |
 | Long whispers, 4 takes of 1 coding prompt | 83 / 112 | 85 / 112 | 81 / 112 | 75 / 112 |
 
-CTC is the fast frame-based prediction. The camera final adds attention and English scoring. Those extra steps helped on short whispers and hurt on the silent subset. Keep both candidates available during development.
+CTC is the fast frame-based prediction. The camera final adds attention and English scoring. Those steps helped on short whispers and hurt on the silent subset. Use the recordings for diagnosis. They helped select checkpoints, and whole-clip replay bypasses capture, endpoint detection and editing. Reserve fresh speakers, sessions and prompt families for release decisions.
 
-Across the same 45 whispers, widening the visual beam from 4 to 8 took **12.61 vs 24.19 seconds** in total for hybrid search alone on an i7-12700H. Boost produced **120 edits over 349 words** at both widths. Encoder, audio, language scoring, queue and editor time are excluded. A wider beam needs new evidence before becoming a default.
+### Which errors can a better selector fix?
 
-These recordings helped select checkpoints. Use them to reproduce failures. Reserve separate speakers, sessions and prompt families for release evaluation. A whole-clip replay bypasses capture, endpoint detection and the editor. It cannot establish live accuracy or latency.
+**Prioritize selection for short turns and better candidates for long ones.** In a second replay, we kept raw CTC, up to four hybrid readings and, for Boost, the audio transcript when it passed the current checks. After decoding, we used the reference to pick the whole candidate with the fewest word edits on each take. This offline calculation is often called an *oracle*. It gives the lowest possible error count for that fixed list. A real selector never sees the reference.
+
+| Same validation takes | Current final edits | Fewest possible edits | Takes with a better option | Takes with an exact option |
+| --- | ---: | ---: | ---: | ---: |
+| Silent, camera only | 64 | 40 | 14 / 28 | 18 / 28 |
+| Short whispers, Boost | 45 | 30 | 8 / 41 | 25 / 41 |
+| Long coding whispers, Boost | 75 | 71 | 1 / 4 | 0 / 4 |
+
+On silent takes, a selector could save **at most 24 edits**. On the long prompt it could save only **4 of 75**. For those four takes, focus on missed words, timing, partial outputs and new candidate generation. A sentence chooser cannot recover wording absent from every option. Use the [v3 experiments](silent-whisper-3.md#training) to test improvements beyond that limit.
+
+Two checks help prioritize the work.
+
+- **Audio eligibility.** Including nonempty audio that failed the `−0.85` confidence cutoff lowered the best possible short-whisper total from 30 to 29 and left the long total at 71. This check still used activity and repetition filters. Relaxing the confidence cutoff alone offers little room here.
+- **Search width.** Across 45 whispers, widening the visual beam from 4 to 8 took 12.61 vs 24.19 seconds in total for hybrid search alone on an i7-12700H. Boost produced 120 edits over 349 words at both widths. Encoder, audio, language scoring, queue and editor time are excluded.
 
 ## Implementation
 

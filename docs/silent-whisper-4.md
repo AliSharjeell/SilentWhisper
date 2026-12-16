@@ -140,3 +140,35 @@ These are sourcing leads checked against their documentation. The sizes are prov
 3. **Measure mouth pixels at source resolution.** As initial pilot thresholds, ask for a median mouth width of at least 64 native pixels, stable tracking on 95% of frames and residual voiced sync error within two 25 Hz frames. Log blur, face angle, beard, glare, frame gaps and occlusion. Keep a separate hard-condition evaluation slice. Upscaling a thumbnail cannot recover detail.
 4. **Label once, then remove audio from the visual path.** For voiced clips compare transcript timing with an independent speech recognizer, flag disagreements for review and keep optional teacher targets isolated. For silent clips obtain text directly from the participant, then confirm deviations from the prompt. Never label silent footage with the model being evaluated. Require manual verification for all test references.
 5. **Pilot before scaling.** Inspect 200 randomly selected kept segments per source, or all if fewer, plus rejected examples. Record wrong-speaker, sync and transcript failure rates separately. Pause ingestion for any unresolved permission issue, more than 2% wrong speakers or more than 5% materially incorrect transcripts. Revise filters on training data and repeat the audit. Keep these thresholds provisional until measured.
+
+## Build a real silent benchmark
+
+### The first recordings to make
+
+For one person's laptop, the best next session is **new silent sentences on different days**. Record with the microphone disabled. Save training examples only inside an explicit opt-in recording session. Make the evaluation prompts first, then hide them during development.
+
+| Session | Utterances | Purpose |
+| --- | ---: | --- |
+| A, ordinary desk | 60 distinct silent sentences | Everyday replies, names, dates and coding requests. Randomize order. Use the first 10, 30 and 60 for a calibration curve. |
+| B, another day and lighting setup | 30 new silent sentences | Choose settings. Include difficult words from A in new contexts and entirely new terms. |
+| C, later, held back | 50 new silent sentences plus 10 natural paragraphs | Compare v3, v4 without calibration and v4 calibrated on A. Run once after choices are frozen. |
+| Separate optional collection | 20 more prompts, each voiced, whispered and silently mouthed | Estimate the mode gap and train alignment. Keep all three versions together in training. A silent-only volunteer never needs to enable audio. |
+
+Include contrast pairs such as “push to staging” and “do **not** push to staging”, “change port 5173 to 5174”, identifiers like `userId` and `user_id`, and unconstrained replies. Define how identifiers are spoken before scoring. Keep every variant of a contrast pair, template and paraphrase in one partition. For open-ended turns, confirm the intended words immediately without showing a model suggestion first. If the user can only confirm intent, use task success and time, not verbatim WER.
+
+### From one person to a general model
+
+All counts below are **collection targets**, subject to pilot yield and consent.
+
+1. **Learn cheaply.** Start with 24 volunteers, three separate sessions of 10 usable silent minutes each. This gives 12 hours. Assign 16 to training and eight to development before recording. Sample deliberately across laptops, lighting, facial hair, accents, head positions and articulation styles. Put raw capture, compressed view, all repeats and paired speech modes on the same side of a split.
+2. **Balance the content.** Aim for 35% chat, 25% natural coding instructions, 20% email and notes, 10% numbers or identifiers and 10% corrections or negations by silent duration. Include 20–60 second multi-clause turns. Collect additional minutes of listening, thinking, chewing, head turns and face loss with empty references. Report false insertions per idle minute separately.
+3. **Scale only effective data.** Compare 2, 5 and 8 training hours with nested subsets, fixed evaluation and equal compute. If the curve is still improving across speakers, grow toward 100 hours from at least 150 training speakers. Add new people before repeating easy scripts. Measure the value of each added hour of normal speech separately.
+4. **Hold out a new panel.** Start planning for 40 independent test speakers with three sessions and at least 100 scored turns each. Size the final panel using the variation between pilot speakers and the smallest useful improvement. Recruit more if needed. Reserve other speakers for tuning. No test labels or summary scores enter checkpoint selection, early stopping, vocabulary building, quantization calibration or prompt design.
+5. **Separate two promises.** Evaluate an untouched general model on a person it never saw. Then allow that user a fixed local enrollment budget and evaluate on later sessions with entirely different prompts. Never mix the two numbers. Keep the original four project clips, including `test.mp4`, out of v4 training and claims of blind performance.
+
+Assign subject IDs only within the permitted study. Use group splits for people, households if known, creators, meetings and recording days. Allocate prompt families across splits **before** people record them. Check normalized text overlap, template substitutions and source hashes in CI. Quarantine ambiguous aliases and reused source clips. The release panel should come from a separately recruited study with no shared contributors. Publish aggregate counts, split rules and scorer version without exposing recordings or identifiable transcripts.
+
+### Fix two training issues before a larger run
+
+- **Stitching can mix speakers.** The [webcam importer](../training/harvest_silent_hf.py#L139-L148) creates IDs like `storm_p1_…`. The [trainer groups on the first underscore](../training/kaggle/sw3_visual_stage1b/train_sw3_visual_stage1b.py#L637-L643), which gives both p1 and p2 the key `storm`. This also misses the intended p1/p2 sampling branch. The [stitcher](../training/kaggle/sw3_visual_stage1b/train_sw3_visual_stage1b.py#L758-L791) can then join different people. Use explicit `speaker_id + session_id + camera_id + mode`. Skip stitching if any key is unavailable. Test that two speakers sharing an ID prefix cannot be joined. Prefer continuous recordings over synthetic transitions.
+- **The existing holdouts shape training decisions.** Move checkpoint selection to a designated development panel. Split the training program from a sealed scoring job with a different manifest. Record the actual number of usable clips per source after filters, including optional downloads. Fail a comparison if a requested source silently falls out. Reproduce v3 with and without stitching on the new development set before changing the encoder.

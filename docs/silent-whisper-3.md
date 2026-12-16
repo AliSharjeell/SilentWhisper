@@ -1,12 +1,23 @@
 # Silent Whisper 3 — Learning from lips and faint whispers
 
-[Roadmap](../README.md#roadmap) · [Architecture](#architecture) · [Data](#data) · [Training](#training) · [Personalization](#personalization) · [Evaluation](#evaluation) · [Delivery](#delivery)
+[Roadmap](../README.md#roadmap) · [Priorities](#accuracy-priorities) · [Architecture](#architecture) · [Data](#data) · [Training](#training) · [Personalization](#personalization) · [Evaluation](#evaluation) · [Delivery](#delivery)
 
 **Status** — Proposed research and release plan. Silent Whisper 2.0.0 is the shipped baseline. Start model experiments once the [2.1 replay and timing work](silent-whisper-2.1.md#implementation) is available. Freeze a verified 2.1 configuration before the final comparison.
 
 **Goal** — Make a quietly dictated message faster to finish, including corrections. The hardest case is a spontaneous paragraph with pauses, names, numbers and technical terms. A fluent sentence that changes “do not deploy” to “deploy” is a failure even if almost every word is correct.
 
-## What changes in 3
+## Accuracy priorities
+
+The [2.1 candidate replay](silent-whisper-2.1.md#which-errors-can-a-better-selector-fix) changes the order of work. On four takes of one long prompt, the best complete transcript in each existing list still totaled 71 edits over 112 words. On 14 of 28 silent takes, the list already contained a better answer. These are clues from one speaker. Repeat the analysis on new speakers before scaling any run.
+
+| Priority | First experiment | What would change the plan |
+| --- | --- | --- |
+| 1. Remove avoidable errors | Verify the training labels, runtime inputs and exported model against the same examples. Compare live and human-marked boundaries. | If a timing or export fix explains the gap, establish a corrected baseline before training a larger model. |
+| 2. Recover missing words | Train on genuinely mouthed, whispered and continuous turns. Compare visual, audio and fused candidates for the same time spans. | If even the best candidate misses a word, improve its input, alignment or generation. Measure phrase coverage before changing the language model. |
+| 3. Choose better alternatives | Compare the 2.1 selector against a learned selector on identical candidate lists. | If correct options already exist, improve selection. Reject gains that require extra omissions or change critical terms. |
+| 4. Reduce correction time | Test supported technical vocabulary, formatting and optional personal adapters independently. | Retain the simplest option that helps on a later session. |
+
+### What changes in 3
 
 | Area | Starting point | Proposed change |
 | --- | --- | --- |
@@ -50,7 +61,9 @@ The camera-only path must work with the audio models absent. With Boost off, ski
 5. **Draft and final.** Emit timestamped CTC drafts as evidence arrives. At a pause, rescore alternatives using attention and recent committed text. Retain the unmodified CTC candidate. Limit changes to the unresolved tail. Avoid a second language-model pass when the candidates already agree.
 6. **State lifetime.** Bound cached history by time, then profile memory over long sessions. Reset acoustic and visual state on device changes, discontinuities and session end. Carry over only explicitly allowed vocabulary and committed context. Test incremental output against offline execution with the same lookahead and masks.
 
-Measure latency from the user’s action through the actual field update. Lookahead, batching, endpoint detection, compute and editor acknowledgement all consume that budget. Future frames cannot be counted as free compute.
+**Check for future information.** Fix audio and video through the allowed lookahead and replace every later sample. Already committed words and cached states at the cut must remain unchanged within numerical tolerance. Repeat with different chunk boundaries and explicitly flush the final partial chunk. Apply the same future limit to normalization, audio features and the visual frontend. A bidirectional teacher may see the entire recording during training.
+
+**Measure the complete delay.** Account for capture, batching, lookahead, endpoint detection, inference and editor acknowledgement. Report when each input becomes available and when the corresponding word becomes stable. Separate the price of future context from the time saved by caching.
 
 ### Which model should ship?
 
@@ -79,7 +92,24 @@ The previous personal coding set contributed 13 training takes across four promp
 | Spontaneous tasks | Evaluate useful text | Dictate email, chat, bug reports, code changes, names, dates, numbers and corrections. Include 10–60 second turns. |
 | Negative controls | Suppress insertions | Rest, smiles, chewing, typing, another speaker, no face, a moving camera and a muted microphone |
 
-Begin with a pilot that covers every row. Inspect tracking, label quality, speaker coverage and usable hours before scaling collection. The original **50,000–100,000 clip** proposal is a data acquisition target to evaluate. Track unique speakers, prompt families, hours, conditions, duration distribution and rejection rate alongside clip count.
+### Pilot before scaling
+
+Start with a small paired development collection. Ask consenting participants to **mouth, whisper and voice the same prompt** in separate takes, then collect a spontaneous equivalent in their own words. Rotate the order. Repeat on a later day with a different angle, microphone distance or lighting. Use separate speakers and wording for the locked evaluation. Include subtle mouth movement and ordinary laptops alongside clear frontal demonstrations.
+
+Prioritize confusable pairs with different meanings. Examples include “can merge” and “cannot merge”, “fifteen” and “fifty”, “push” and “pull”, or a saved name and a common phrase. Balance both alternatives in similar contexts. Mark the critical span and record literal spelling separately from spoken words. Mix ordinary conversation into every batch of coding examples. Evaluate unfamiliar phrases to detect template memorization.
+
+Build the next collection round from development errors. Tag missing starts, missing suffixes, timing drift, mistaken words, technical terms, noise intrusion and unsupported rewrites. Collect new speakers and paraphrases in the worst groups. Keep an untouched sample of everyday use to measure whether targeted fixes transfer.
+
+The original 50,000–100,000 clip proposal is exploratory. Track usable hours, distinct speakers and prompts, rejection rates and gains per additional hour. Compare adding unique examples with repeating existing ones at the same training budget. Expand only when evidence supports it.
+
+### Preserve time and labels
+
+The [silent video importer](../training/harvest_silent_hf.py) samples an entire recording into at most 240 frames. A 20-second video then appears to last only 9.6 seconds at 25 Hz. The [hybrid trainer](../training/kaggle/sw2_hybrid_train/sw2_hybrid_train.py) also filters long examples from one source. Fix this before interpreting a long-speech experiment.
+
+- [ ] Enforce the [2.1 long-session checks](silent-whisper-2.1.md#unblock-long-training-sessions). Sample by timestamp at the original pace. Cut long sequences into bounded windows and supervise each owned word once. Use reviewed timings or reliable forced alignments. Quarantine uncertain boundaries or train on intact utterances within limits. Never copy a paragraph label onto each window.
+- [ ] For paired whisper training, draw one speed and crop interval per pair. Apply the same time transform to audio, video, masks and token boundaries. Restrict intentional offsets to labeled robustness experiments. Silent and voiced repetitions of one phrase have different durations and must be aligned separately.
+- [ ] After augmentation, count valid encoder steps after subsampling. A CTC target needs at least its token count plus one step for each adjacent identical token pair. Resample the augmentation or omit the invalid loss and record the reason. Test repeated digits and fast speakers.
+- [ ] Compare [runtime crops](../lipreader/vision.py) and training crops on identical frames including side views, glare and low light. Check crop center, scale, mirroring, grayscale, contrast, missing-frame handling and normalization. Compare a stable mouth crop with an auxiliary lip/jaw motion stream. Keep it only if it helps on new speakers and survives landmark dropout.
 
 ### Data contract and splits
 
@@ -87,6 +117,8 @@ Begin with a pilot that covers every row. Inspect tracking, label quality, speak
 - [ ] Keep verbatim transcripts separate from normalized scoring labels and desired formatted output. Flag unintelligible spans. Manually review technical terms, negations and a sample of every automatic-label source.
 - [ ] Deduplicate before splitting. Keep all crops, audio, re-encodes, repeated takes and augmented versions of a recording together. Reserve new speakers, sessions and prompt families for the generalization test. Exclude conflicting examples from training and audit overlap by source, speaker and normalized text.
 - [ ] Create separate training, development, confidence-calibration and locked release sets. Choose checkpoints on development data, fit confidence thresholds on calibration data and open the locked set only after freezing the candidate. A test used to tune a model becomes development data for future comparisons.
+- [ ] Replace row-based splits and first-250 or first-220 subsets in the [base](../training/kaggle/sw2_faint_whisper_asr/train_faint_whisper.py) and [personal](../training/kaggle/sw2_personal_whisper_sft/train_personal_whisper.py) whisper recipes. Sample by source, speaker, noise and duration. Compare counts before and after filtering. Where speaker identity cannot be verified, exclude the source from claims about unseen speakers.
+- [ ] Record genuine faint speech, laptop fan noise, wind and competing speakers separately from simulations. The historical noisy whisper recipe attenuates the signal by 22 dB and adds synthetic pink noise at **+4 dB signal-to-noise ratio**. Report both parameters and keep that condition separate from recorded environments.
 - [ ] Evaluate personalization separately. Train on earlier sessions of one consenting speaker, test on later sessions with new wording and compare with the unadapted model on exactly the same takes.
 - [ ] Keep raw recordings, transcripts, checkpoints and identifiable metadata outside Git. Ordinary dictation contributes no training data. Make lab capture, local adaptation and any external data contribution separate explicit choices. Record source usage restrictions and exclude material without suitable permissions.
 

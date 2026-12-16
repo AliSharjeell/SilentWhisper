@@ -110,13 +110,30 @@ Keep the overlap. It gives the decoder context for words crossing a boundary. Re
 
 ### 5. Decide when a revision helps
 
-- [ ] Retain raw CTC, hybrid visual and eligible whisper candidates. Log numeric evidence separately for each path, including CTC alignment, length ratio, score margin, audio activity, repetition and tracking quality. Score the utterance before applying user spelling preferences.
-- [ ] Keep the existing full-sentence Boost selection as the control. Compare a conservative rule that rejects unsupported revisions and a calibrated selector fit on development data. Test camera-only and Boost independently. Keep the current rule when evidence is inconclusive.
-- [ ] Prototype short-span audiovisual selection only where both candidates have trustworthy timing. The current whisper model returns text and a mean score. Add an alignment method and validate timing first. Keep this experiment disabled if those prerequisites fail.
-- [ ] Protect terms such as `TypeScript` and `useEffect` via [personal vocabulary](../lipreader/terms.py) in candidate scoring and display. Require supporting evidence. Track false substitutions on unrelated phrases and preserve negations and numbers.
-- [ ] Keep v2.1 on the shipped model bundle. Profile repeated prefix decoding in [attention.py](../lipreader/attention.py) and [faint_whisper.py](../lipreader/faint_whisper.py). Record any required graph changes for v3.
+#### Give every candidate a fair score
 
-**Exit test** — Report how often each selector improves, worsens or leaves a draft unchanged, including edits added and removed. Test a quiet user with another person speaking in the background. An unrelated voice must never supply text by itself.
+In [Window.recognize](../lipreader/stream.py), a raw CTC transcript missing from the hybrid list gets the last beam’s score minus 0.5. A clean first pass can lose simply because it entered by a different route. The final comparison also mixes visual sequence scores and mean whisper token confidence. Their units and tokenizers differ.
+
+1. **Run a matched comparison.** Keep the current rule as the control. Compare raw CTC, top hybrid, hybrid with English scoring, Boost and the final text after personal corrections. Disable the acoustic letter bonus and language bonus separately to see which changes actually help. Score each stage on identical turns.
+2. **Score the raw path directly.** Preserve its collapsed token IDs. Use [exact CTC sequence probability](../lipreader/attention.py) and evaluate the same attention decoder on that sequence, including its end token. Keep the raw path eligible even if an optional scoring pass times out. Verify that identical token sequences receive identical evidence regardless of which search found them.
+3. **Estimate the cost of switching.** Compare a conservative rule with a small selector predicting the expected change in word edits. Inputs can include score margin, evidence per token, coverage, alignment quality, length ratio, audio quality and model agreement. Train only on out-of-sample predictions from training folds. Choose the rule on development data and set its switch threshold on separate calibration speakers. Keep the first pass when the expected gain is too small.
+4. **Decide where to spend compute.** Track the gap to the [best available candidate](#which-errors-can-a-better-selector-fix). A large gap justifies better selection. A high error count even for the best candidate calls for a new segmentation, search or model experiment. Never pass the reference, prompt ID or expected word count to a decoder.
+
+#### Protect faint speech and valid repetitions
+
+- [ ] Measure losses separately at activity detection, token generation, repetition rejection, the `-0.85` confidence threshold and final selection. [Live capture](../lipreader/live.py) filters hints before the selector sees them. Preserve pre-filter alternatives only during controlled offline evaluation. Compute confidence on content tokens and report unexpected controls separately.
+- [ ] When visual CTC is empty, require visible articulation and synchronized speech evidence before accepting an audio rescue. Test genuine subtle whispers alongside silent mouthing with TV speech, a smiling user near a talker, and a shifted or unrelated microphone track. Track recovered words **and** bystander words inserted. With weak evidence, keep a supported visual result or abstain.
+- [ ] The [repetition filter](../lipreader/faint_whisper.py) rejects “five five five nine” and “one two one two three” in a spoken code. Pair these fixtures with real decoder loops. Preserve the verified prefix, check whether new time spans support each repetition and retry only the uncertain tail. Count hits on the 96-token cap separately from normal completion.
+- [ ] Compare short-span selection with sentence selection only when audio has validated timestamps. The current model returns text and a mean score. Leave span selection disabled until aligned words pass the same boundary tests as visual candidates.
+
+#### Keep corrections local
+
+[Prediction.text](../lipreader/stream.py) can replace the entire chosen transcript with corrected raw CTC. In a synthetic test, learning “get” → “git” in “please run get status now” also removed a later “do not” that was present in the ranked text.
+
+- [ ] Apply [profile edits](../lipreader/profile.py) only to matching, unambiguous spans of the chosen hypothesis. If an edit was learned from raw text, transfer it only through a reliable alignment. Keep the rest of the chosen sentence verbatim.
+- [ ] Limit [spelling and capitalization](../lipreader/dictation.py) to editable text. Test that a saved name cannot rewrite a previous commitment, negate an instruction or change an unrelated number. Measure technical terms with vocabulary off and on.
+
+**Exit test** — Count edits saved and introduced per stage. Require the correction fixture to preserve “do not”, the digit fixtures to preserve every supported digit and the unrelated-speaker fixtures to produce no bystander text.
 
 ### 6. Preserve the typing experience
 
@@ -164,7 +181,9 @@ Use this scorecard for 2.1 and 3. For each run, report the speaker count, distin
 
 | Measure | Definition |
 | --- | --- |
-| Word error rate (WER) | Sum insertions, deletions and substitutions across turns. Divide by total reference words. Use [one normalization function](../lipreader/english.py) for all versions. Keep exact identifier, number and negation tests separate. |
+| Word error rate (WER) | Align the complete delivered turn to the reference with [one normalization function](../lipreader/english.py) for all versions. Divide total substitutions, deletions and insertions by total reference words. Count empty predictions on speech as deletions. Report the three edit types separately. |
+| Candidate selection | For each take, subtract the minimum edit count across eligible whole candidates from the chosen edit count. Sum the gaps and divide by total reference words. Also report exact-candidate coverage, selected exact matches and revisions that made a take worse. |
+| Meaning and coverage | Score numbers, negations, identifiers and literal formatting against unnormalized labels. Report missed speech, abstentions, truncated turns and low-confidence retries. Never hide errors by dropping short, hard or empty results. |
 | Silent negatives | Count false insertions per minute of rest, typing or background speech. Empty references have no WER denominator. |
 | Draft stability | Count previously displayed words replaced or removed per 100 final words. Track time to first nonempty draft and gaps during active, changing speech. |
 | Completion latency | From stop shortcut to last acknowledged write. For automatic pauses also measure from annotated speech end, including endpoint detection. Report median and p95 separately for cold and warm starts. |
@@ -177,7 +196,7 @@ These are proposed acceptance criteria. Establish a v2.0.0 baseline on the same 
 
 - [ ] **Integrity.** Zero duplicate or dropped tokens in deterministic boundary fixtures, zero lost finals under supported load and zero writes after a target or session change.
 - [ ] **Privacy.** Zero microphone opens with Boost disabled. Ordinary dictation saves no raw media. Intentional lab exports remain separate.
-- [ ] **Quality.** Improve long-turn WER over v2.0.0 on matched live replay. Allow at most one absolute percentage point of regression in each short-turn mode. Require zero false insertions on the fixed silence and bystander fixtures. Report sample size and uncertainty. Hold an inconclusive selector change back.
+- [ ] **Quality.** Improve long-turn WER over v2.0.0 on matched live replay. Report silent and Boost results separately. Allow at most one absolute percentage point of regression in each short-turn mode. Require zero false insertions on fixed silence and bystander fixtures, no new meaning errors on critical fixtures and no increase in missed turns. Report paired uncertainty by speaker and keep inconclusive selector changes disabled.
 - [ ] **Responsiveness.** Target a warm Balanced p95 stop-to-final time of 1.5 seconds or less on the reference CPU, with no growing final queue during sustained dictation. Report optional slower modes separately.
 - [ ] **Rollout.** Compare baseline and candidate offline, then in test mode, then in a disposable editor. Keep the previous decoder path selectable during evaluation. Revert a failing selector or scheduling change independently. Disable automated writing on any unresolved target-safety failure.
 - [ ] **Handoff.** Publish the measured changes, limitations, configuration and aggregate scorecard. Pass a versioned replay manifest, timing schema, streaming tests and the best verified 2.1 configuration to [Silent Whisper 3](silent-whisper-3.md). Keep private fixtures out of Git.

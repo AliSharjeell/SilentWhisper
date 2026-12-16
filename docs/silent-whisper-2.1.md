@@ -65,3 +65,46 @@ The [lab](../lipreader/lab.py) resets its sampling deadline from the current fra
 - [ ] With Boost off, never open the microphone. With Boost on and the device unavailable, switch to camera-only output and show the reason. Clear audio buffers at session end.
 
 **Exit test** — Inject a one-second audio delay while feeding the next segment. Sampling must continue. Finishing, cancelling and immediately starting again must never deliver an old result to the new field.
+
+### 4. Let every final window use the full decoder
+
+Keep the overlap. It gives the decoder context for words crossing a boundary. Removing the trim guard in isolation would allow previously committed text to reappear.
+
+| Example with continuous speech | Input frames, end excluded | Frames owned for output |
+| --- | --- | --- |
+| First window | [0, 160) | [0, 136) |
+| Second window | [112, 272) | [136, 248) |
+| Stop at frame 300 | [224, 300) | [248, 300) |
+
+- [ ] Carry absolute sample offsets alongside the existing local `start` and `stop`. Separate a window ready for decoding from the end of an utterance. Feed the complete window to the hybrid decoder and apply ownership after alignment.
+- [ ] Align candidate token sequences to the CTC frame probabilities with monotonic forced alignment. Map subwords to words and use the first aligned piece for ownership, matching the existing CTC convention. Measure unmatched words and alignment confidence.
+- [ ] Keep the most recent boundary tentative until the next window confirms its timing. Match by time and token sequence so an intentional “very very” survives. Commit only the stable prefix. On pause or stop, resolve the remaining tail once, even when only a few new frames arrived.
+- [ ] If alignment fails, keep timestamped CTC for the disputed interval and record why. Preserve stronger decoding on the rest of the segment. Do not splice unaligned audio text into an overlap.
+- [ ] Extend [Paragraph](../lipreader/dictation.py) to represent a committed prefix plus a replaceable tail. Only committed text enters rolling language context. Publish the same revision to the notch and [field writer](../lipreader/bridge.py).
+
+**Exit test** — Use synthetic tokens before, on and after every cut. Verify exact coverage with repeated words, an identifier split across frames, a final partial window, a pause at the cut and a tracking reset. Count both duplicated and dropped words.
+
+### 5. Decide when a revision helps
+
+- [ ] Retain raw CTC, hybrid visual and eligible whisper candidates. Log numeric evidence separately for each path, including CTC alignment, length ratio, score margin, audio activity, repetition and tracking quality. Score the utterance before applying user spelling preferences.
+- [ ] Keep the existing full-sentence Boost selection as the control. Compare a conservative rule that rejects unsupported revisions and a calibrated selector fit on development data. Test camera-only and Boost independently. Keep the current rule when evidence is inconclusive.
+- [ ] Prototype short-span audiovisual selection only where both candidates have trustworthy timing. The current whisper model returns text and a mean score. Add an alignment method and validate timing first. Keep this experiment disabled if those prerequisites fail.
+- [ ] Protect terms such as `TypeScript` and `useEffect` via [personal vocabulary](../lipreader/terms.py) in candidate scoring and display. Require supporting evidence. Track false substitutions on unrelated phrases and preserve negations and numbers.
+- [ ] Keep v2.1 on the shipped model bundle. Profile repeated prefix decoding in [attention.py](../lipreader/attention.py) and [faint_whisper.py](../lipreader/faint_whisper.py). Record any required graph changes for v3.
+
+**Exit test** — Report how often each selector improves, worsens or leaves a draft unchanged, including edits added and removed. Test a quiet user with another person speaking in the background. An unrelated voice must never supply text by itself.
+
+### 6. Preserve the typing experience
+
+| Proposed policy | Draft behavior | Finalization |
+| --- | --- | --- |
+| Instant | Show the first usable hypothesis and coalesce stale revisions | Prefer the best result already available at a pause |
+| Balanced | Aim for an update every 300–500 ms while the text changes | Run the normal final pass and retry only uncertain spans within budget |
+| Maximum accuracy | Keep the same capture and draft behavior | Allow up to two additional seconds for a measured improvement on difficult turns |
+
+- [ ] Treat these as experiments. Start with Balanced internally. Only expose modes in [Settings](../ui/Settings.tsx) if users benefit from distinct tradeoffs. Keep existing saved preferences valid through [Rust settings](../src-tauri/src/preferences.rs) and the [UI bridge](../ui/engine.ts).
+- [ ] Never wait just to fill a time budget. Stop optional work when the budget expires and use the strongest verified result. Capture and preview stay responsive throughout.
+- [ ] Validate the target before each edit. If the user moves the caret, changes the target, edits the draft or selects text, suspend automatic replacement and offer the transcript for copying. Preserve text on either side of the insertion point. Where the editor cannot confirm a safe change, prefer a non-destructive result.
+- [ ] Test mode never writes to the active editor. It should show decoder choice, microphone availability and timing on demand, with no content in normal application logs.
+
+**Exit test** — Replay the same revisions into a test field and the notch. The final buffer must be identical. A focus change during a slow final pass must produce zero writes to the new field.

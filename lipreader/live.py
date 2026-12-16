@@ -9,6 +9,7 @@ from time import perf_counter
 
 import numpy as np
 
+from .av_fusion import AVFusionSession
 from .camera import WarmCamera, replay, webcam
 from .faint_whisper import FaintWhisperASR, FaintWhisperMonitor
 from .language import English
@@ -44,6 +45,7 @@ def listen(
     on_status: Callable[[str], None] | None = None,
     mic_monitor: FaintWhisperMonitor | None = None,
     whisper_asr: FaintWhisperASR | None = None,
+    av_fusion: AVFusionSession | None = None,
     frame_source: Iterator[tuple[float, np.ndarray]] | None = None,
     clock: Callable[[], float] = perf_counter,
 ):
@@ -67,12 +69,14 @@ def listen(
                 on_status("Microphone unavailable. Switched to camera-only dictation.")
 
     asr = whisper_asr if whisper_asr is not None else (FaintWhisperASR() if mic is not None else None)
+    fusion = av_fusion if av_fusion is not None else (AVFusionSession() if mic is not None else None)
     detector = Segmenter(threshold=threshold, policy=policy)
     decoder = Decoder(
         reader,
         emit,
         english,
         whisper_asr=asr,
+        av_fusion=fusion,
         session_id=session_id,
         trace=trace,
     )
@@ -111,15 +115,17 @@ def listen(
         """Copy only the bounded PCM slice on the capture thread; run Whisper on the worker."""
         if mic is None or not window.final:
             return window
+        valid_mask: np.ndarray | None = None
         if window.start_time is not None and window.end_time is not None:
-            pcm, _valid = mic.snapshot_interval(window.start_time, window.end_time)
+            pcm, valid_mask = mic.snapshot_interval(window.start_time, window.end_time)
             if pcm.size == 0:
                 duration = max(0.35, len(window.crops) / float(FPS))
                 pcm = mic.snapshot(duration)
+                valid_mask = None
         else:
             duration = max(0.35, len(window.crops) / float(FPS))
             pcm = mic.snapshot(duration)
-        return replace(window, audio_pcm=pcm)
+        return replace(window, audio_pcm=pcm, audio_valid=valid_mask)
 
     try:
         for timestamp, frame in sample(timed_frames()):

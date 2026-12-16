@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from threading import Condition, Thread
 from time import perf_counter
 
+from .av_fusion import AVFusionSession
 from .faint_whisper import FaintWhisperASR
 from .language import English
 from .model import Reader
@@ -53,6 +54,7 @@ class Decoder:
         english: English | None,
         *,
         whisper_asr: FaintWhisperASR | None = None,
+        av_fusion: AVFusionSession | None = None,
         session_id: int = 0,
         trace: Callable[[TraceEvent], None] | None = None,
         max_queue: int = 8,
@@ -60,6 +62,7 @@ class Decoder:
         self.reader = reader
         self.english = english
         self.whisper_asr = whisper_asr
+        self.av_fusion = av_fusion
         self.emit = emit
         self.session_id = session_id
         self.trace = trace
@@ -108,8 +111,13 @@ class Decoder:
             self.ready.notify()
 
     def _recognize(self, window: Window) -> Prediction:
-        if self.whisper_asr is not None and isinstance(window, Window):
-            return window.recognize(self.reader, self.english, whisper_asr=self.whisper_asr)
+        if isinstance(window, Window) and (self.whisper_asr is not None or self.av_fusion is not None):
+            return window.recognize(
+                self.reader,
+                self.english,
+                whisper_asr=self.whisper_asr,
+                av_fusion=self.av_fusion,
+            )
         return window.recognize(self.reader, self.english)
 
     def _run(self):

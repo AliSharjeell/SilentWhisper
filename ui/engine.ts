@@ -2,10 +2,122 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useEffect, useRef, useState } from "react"
 
+export type ModelId = "sw3-pro" | "sw3-flash" | "sw2" | "sw1"
+
+export type ModelInfo = {
+  id: ModelId
+  name: string
+  shortName: string
+  badge: string
+  description: string
+  repo: string
+  installed: boolean
+  active: boolean
+  selected: boolean
+  totalBytes: number
+  missingBytes: number
+  uniqueBytes: number
+  canDelete: boolean
+  supportsFaintWhisper: boolean
+}
+
+export type ModelDownload = {
+  modelId: string
+  modelName: string
+  file: string
+  done: number
+  total: number
+  pct: number
+  speedBps?: number
+  etaSec?: number
+}
+
+export const DEFAULT_MODELS: ModelInfo[] = [
+  {
+    id: "sw3-pro",
+    name: "Silent Whisper 3 Pro",
+    shortName: "SW 3 Pro",
+    badge: "Recommended",
+    description: "Best accuracy · 4.2% Whisper WER & long coding",
+    repo: "alisharjeell/SilentWhisper3",
+    installed: false,
+    active: false,
+    selected: true,
+    totalBytes: 1_150_658_157,
+    missingBytes: 1_150_658_157,
+    uniqueBytes: 0,
+    canDelete: false,
+    supportsFaintWhisper: true,
+  },
+  {
+    id: "sw3-flash",
+    name: "Silent Whisper 3 Flash",
+    shortName: "SW 3 Flash",
+    badge: "Fast <1s",
+    description: "Fastest SW 3 · 9.3% Whisper WER at 763 ms CPU",
+    repo: "alisharjeell/SilentWhisper3",
+    installed: false,
+    active: false,
+    selected: false,
+    totalBytes: 860_795_894,
+    missingBytes: 860_795_894,
+    uniqueBytes: 0,
+    canDelete: false,
+    supportsFaintWhisper: true,
+  },
+  {
+    id: "sw2",
+    name: "Silent Whisper 2",
+    shortName: "SW 2",
+    badge: "Legacy",
+    description: "v2 hybrid Conformer + Tiny Faint Whisper",
+    repo: "alisharjeell/SilentWhisper2",
+    installed: false,
+    active: false,
+    selected: false,
+    totalBytes: 742_271_906,
+    missingBytes: 742_271_906,
+    uniqueBytes: 0,
+    canDelete: false,
+    supportsFaintWhisper: true,
+  },
+  {
+    id: "sw1",
+    name: "Silent Whisper 1",
+    shortName: "SW 1",
+    badge: "Classic",
+    description: "Original v1 camera-only CTC · lightest install",
+    repo: "alisharjeell/SilentWhisper1",
+    installed: false,
+    active: false,
+    selected: false,
+    totalBytes: 570_074_785,
+    missingBytes: 570_074_785,
+    uniqueBytes: 0,
+    canDelete: false,
+    supportsFaintWhisper: false,
+  },
+]
+
+export function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB"
+  const gib = bytes / (1024 * 1024 * 1024)
+  if (gib >= 1) return `${gib.toFixed(2)} GB`
+  const mib = bytes / (1024 * 1024)
+  if (mib >= 10) return `${Math.round(mib)} MB`
+  return `${Math.max(1, Math.round(mib))} MB`
+}
+
+export function modelNameFor(id: string | undefined, list: ModelInfo[] = DEFAULT_MODELS): string {
+  const hit = list.find(m => m.id === id) || DEFAULT_MODELS.find(m => m.id === id)
+  return hit ? hit.name : "Silent Whisper 3 Pro"
+}
+
 export type Preferences = {
   shortcut: string
   whisper: boolean
   faintWhisper: boolean
+  model: string
   camera: number
   microphone: string
   theme: "light" | "dark" | "system"
@@ -83,7 +195,10 @@ type Engine = {
   stopping: boolean
   replay: boolean
   failure: string | null
-  modelName?: string
+  modelId: string
+  modelName: string
+  models: ModelInfo[]
+  modelDownload: ModelDownload | null
 }
 export type Frame = {
   type: "preview"
@@ -94,9 +209,14 @@ export type Frame = {
 }
 export type Update = Frame |
   { type: "devices", cameras: CameraDevice[], microphones: MicrophoneDevice[] } |
-  { type: "ready", replay: boolean, loaded?: boolean } |
-  { type: "onboarding", needsPython?: boolean, needsUv?: boolean, missingBytes?: number, repo?: string } |
-  { type: "download", stage?: Stage, file: string, done: number, total: number, pct: number, speedBps?: number, etaSec?: number } |
+  { type: "models", activeModel: string, models: ModelInfo[] } |
+  { type: "model_download", stage?: Stage, modelId: string, modelName: string, file: string, done: number, total: number, pct: number, speedBps?: number, etaSec?: number } |
+  { type: "model_download_done", modelId: string } |
+  { type: "model_download_error", modelId: string, message: string } |
+  { type: "model_deleted", modelId: string, freedBytes: number } |
+  { type: "ready", replay: boolean, loaded?: boolean, modelId?: string, modelName?: string } |
+  { type: "onboarding", needsPython?: boolean, needsUv?: boolean, missingBytes?: number, repo?: string, defaultModel?: string, models?: ModelInfo[] } |
+  { type: "download", stage?: Stage, modelId?: string, modelName?: string, file: string, done: number, total: number, pct: number, speedBps?: number, etaSec?: number } |
   { type: "onboarding_error", message: string } |
   { type: "started", mode: Mode, shortcut: string } |
   { type: "caption", text: string, final: boolean, ms: number } |
@@ -116,7 +236,7 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 const DEFAULT_UPDATE: AppUpdate = {
   status: "idle",
-  currentVersion: "2.0.0",
+  currentVersion: "3.0.0",
   latestVersion: null,
   releaseName: null,
   releaseNotes: null,
@@ -135,14 +255,15 @@ const DEFAULT_UPDATE: AppUpdate = {
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: true,
+    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: true, model: "sw3-pro",
     mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5, autoUpdate: true
   })
   const [engine, setEngine] = useState<Engine>({
     ready: false, loaded: false, loading: false, onboarding: false, needsPython: false, needsUv: false,
     downloading: false, stage: "", downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
-    downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/silent-whisper-v2",
-    mode: "", stopping: false, replay: false, failure: null, modelName: "Silent Whisper 2"
+    downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/SilentWhisper3",
+    mode: "", stopping: false, replay: false, failure: null,
+    modelId: "sw3-pro", modelName: "Silent Whisper 3 Pro", models: DEFAULT_MODELS, modelDownload: null
   })
   const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] })
   const [appUpdate, setAppUpdate] = useState<AppUpdate>(DEFAULT_UPDATE)
@@ -185,6 +306,43 @@ export function useEngine() {
           microphones: Array.isArray(event.microphones) ? event.microphones : [],
         })
         break
+      case "models": {
+        const list = Array.isArray(event.models) && event.models.length > 0 ? event.models : DEFAULT_MODELS
+        const activeId = event.activeModel || "sw3-pro"
+        setEngine(s => ({
+          ...s,
+          modelId: activeId,
+          modelName: modelNameFor(activeId, list),
+          models: list,
+        }))
+        setSettings(p => (p.model === activeId ? p : { ...p, model: activeId }))
+        break
+      }
+      case "model_download":
+        setEngine(s => ({
+          ...s,
+          modelDownload: {
+            modelId: event.modelId,
+            modelName: event.modelName || modelNameFor(event.modelId, s.models),
+            file: event.file,
+            done: event.done,
+            total: event.total,
+            pct: event.pct,
+            speedBps: event.speedBps ?? 0,
+            etaSec: event.etaSec,
+          },
+        }))
+        break
+      case "model_download_done":
+        setEngine(s => ({ ...s, modelDownload: null }))
+        break
+      case "model_download_error":
+        setEngine(s => ({ ...s, modelDownload: null }))
+        setNotice(event.message)
+        break
+      case "model_deleted":
+        setNotice("")
+        break
       case "onboarding":
         setEngine(s => ({
           ...s,
@@ -196,7 +354,9 @@ export function useEngine() {
           downloadTotal: event.missingBytes ?? s.downloadTotal,
           downloadSpeed: 0,
           downloadEta: null,
-          onboardingError: null
+          onboardingError: null,
+          repo: event.repo ?? s.repo,
+          models: Array.isArray(event.models) && event.models.length > 0 ? event.models : s.models,
         }))
         break
       case "download":
@@ -215,7 +375,8 @@ export function useEngine() {
             downloadTotal: event.total || s.downloadTotal,
             downloadPct: event.pct,
             downloadSpeed: event.speedBps ?? 0,
-            downloadEta: event.etaSec ?? null
+            downloadEta: event.etaSec ?? null,
+            ...(event.modelId ? { modelId: event.modelId, modelName: event.modelName || modelNameFor(event.modelId, s.models) } : {}),
           }
         })
         break
@@ -230,21 +391,31 @@ export function useEngine() {
         }))
         break
       case "ready":
-        setEngine(s => ({
-          ...s,
-          ready: true,
-          onboarding: false,
-          needsPython: false,
-          needsUv: false,
-          downloading: false,
-          stage: "",
-          downloadSpeed: 0,
-          downloadEta: null,
-          onboardingError: null,
-          loaded: event.loaded ?? true,
-          loading: false,
-          replay: event.replay
-        }))
+        setEngine(s => {
+          const nextId = event.modelId || s.modelId || "sw3-pro"
+          return {
+            ...s,
+            ready: true,
+            onboarding: false,
+            needsPython: false,
+            needsUv: false,
+            downloading: false,
+            stage: "",
+            downloadSpeed: 0,
+            downloadEta: null,
+            onboardingError: null,
+            loaded: event.loaded ?? true,
+            loading: false,
+            replay: event.replay,
+            modelId: nextId,
+            modelName: event.modelName || modelNameFor(nextId, s.models),
+            modelDownload: null,
+          }
+        })
+        if (event.modelId) {
+          const nextId = event.modelId
+          setSettings(p => (p.model === nextId ? p : { ...p, model: nextId }))
+        }
         break
       case "loading":
         setEngine(s => ({
@@ -297,8 +468,18 @@ export function useEngine() {
     }
   }, () => {
     invoke<{settings: Preferences, engine: Engine, devices?: Devices, update?: AppUpdate}>("snapshot").then(snapshot => {
-      setSettings(snapshot.settings)
-      setEngine(snapshot.engine)
+      setSettings({ ...snapshot.settings, model: snapshot.settings.model || "sw3-pro" })
+      const models = Array.isArray(snapshot.engine.models) && snapshot.engine.models.length > 0
+        ? snapshot.engine.models
+        : DEFAULT_MODELS
+      const modelId = snapshot.engine.modelId || snapshot.settings.model || "sw3-pro"
+      setEngine({
+        ...snapshot.engine,
+        modelId,
+        modelName: snapshot.engine.modelName || modelNameFor(modelId, models),
+        models,
+        modelDownload: snapshot.engine.modelDownload ?? null,
+      })
       if (snapshot.devices) setDevices(snapshot.devices)
       if (snapshot.update) applyAppUpdate(snapshot.update)
     }).catch(error => setNotice(String(error)))
@@ -329,11 +510,26 @@ export function useEngine() {
   function correct() {
     invoke("correct", {text}).catch(error => setNotice(String(error)))
   }
-  function installModels() {
-    setEngine(s => ({...s, downloading: true, onboardingError: null}))
-    invoke("install_models").catch(error =>
+  function installModels(modelId?: string) {
+    const chosen = modelId || engine.modelId || "sw3-pro"
+    setEngine(s => ({
+      ...s,
+      downloading: true,
+      onboardingError: null,
+      modelId: chosen,
+      modelName: modelNameFor(chosen, s.models),
+    }))
+    invoke("install_models", { modelId: chosen }).catch(error =>
       setEngine(s => ({...s, downloading: false, onboardingError: String(error)}))
     )
+  }
+  function selectModel(modelId: string) {
+    setNotice("")
+    invoke("select_model", { modelId }).catch(error => setNotice(String(error)))
+  }
+  function deleteModel(modelId: string) {
+    setNotice("")
+    invoke("delete_model", { modelId }).catch(error => setNotice(String(error)))
   }
   function refreshDevices() {
     invoke("list_devices").catch(() => {})
@@ -356,7 +552,7 @@ export function useEngine() {
   return {
     settings, engine, devices, appUpdate, updatePopupOpen, setUpdatePopupOpen,
     notice, frame, text, since, draft, latency, writing,
-    toggle, setText, setNotice, save, correct, installModels,
+    toggle, setText, setNotice, save, correct, installModels, selectModel, deleteModel,
     refreshDevices, checkForUpdates, installUpdate, dismissUpdate,
     example, learned
   }

@@ -24,6 +24,7 @@ from huggingface_hub import HfApi, hf_hub_download
 
 from lipreader.assets import ROOT
 from lipreader.model import FPS
+from lipreader.video import UniformSampler
 from lipreader.vision import Tracker
 
 DATA = ROOT / ".local" / "unseen_silent"
@@ -56,35 +57,55 @@ def crop_96(tracker: Tracker, frame: np.ndarray) -> np.ndarray | None:
     return cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
 
 
-def video_to_crops_25fps(video_path: Path, tracker: Tracker) -> np.ndarray | None:
+def video_to_crops_25fps(video_path: Path, tracker: Tracker, max_frames: int = 1500) -> np.ndarray | None:
+    """Sample source video by monotonic presentation time at true 25 Hz (never squashing duration)."""
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return None
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     if src_fps < 5.0 or src_fps > 120.0:
         src_fps = 30.0
-    raw_frames: list[np.ndarray] = []
-    while True:
-        ok, frm = cap.read()
-        if not ok:
-            break
-        raw_frames.append(frm)
-    cap.release()
-    if len(raw_frames) < 8:
-        return None
 
-    dur_sec = len(raw_frames) / src_fps
-    n_target = max(12, min(240, round(dur_sec * FPS)))
-    sample_idx = np.linspace(0, len(raw_frames) - 1, n_target).round().astype(int)
+    sampler = UniformSampler(fps=FPS)
+    sampled_frames: list[np.ndarray] = []
+    previous_t = -1.0
+    try:
+        while True:
+            ok, frm = cap.read()
+            if not ok:
+                break
+            pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+            t = pos_ms / 1000.0 if pos_ms and pos_ms > 0.0 else -1.0
+            if t <= previous_t:
+                t = (0.0 if previous_t < 0.0 else previous_t + 1.0 / src_fps)
+            previous_t = t
+            for tick in sampler.push(t, frm):
+                if tick.frame is not None:
+                    sampled_frames.append(tick.frame)
+                    if len(sampled_frames) >= max_frames:
+                        break
+            if len(sampled_frames) >= max_frames:
+                break
+        if len(sampled_frames) < max_frames:
+            for tick in sampler.flush():
+                if tick.frame is not None:
+                    sampled_frames.append(tick.frame)
+                    if len(sampled_frames) >= max_frames:
+                        break
+    finally:
+        cap.release()
+
+    if len(sampled_frames) < 12:
+        return None
 
     tracker.reset()
     crops: list[np.ndarray] = []
     missed = 0
-    for idx in sample_idx:
-        c = crop_96(tracker, raw_frames[int(idx)])
+    for frm in sampled_frames:
+        c = crop_96(tracker, frm)
         if c is None:
             missed += 1
-            if missed > max(5, n_target // 6):
+            if missed > max(5, len(sampled_frames) // 6):
                 return None
             if crops:
                 crops.append(crops[-1])

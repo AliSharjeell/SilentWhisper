@@ -1,11 +1,13 @@
 """Bounded streaming windows, overlap hybrid alignment, and automatic visual speech endpointing."""
 
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
 
 from .attention import Hypothesis, align_tokens_to_ctc
+from .av_fusion import AVFusionSession, build_audio_valid_mask
 from .beam import candidates
 from .faint_whisper import (
     FaintWhisperASR,
@@ -14,6 +16,7 @@ from .faint_whisper import (
     analyze_whisper_acoustics,
     has_repetition_loop,
     score_candidate_acoustics,
+    viseme_agreement,
 )
 from .language import English
 from .model import FPS, Reader, Word, ctc_collapsed_tokens, decode
@@ -22,6 +25,7 @@ from .vision import Mouth
 
 DEFAULT_POLICY = "balanced"
 VALID_POLICIES = frozenset({"instant", "balanced", "max_accuracy"})
+_AUDIO_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper-par")
 
 
 @dataclass(frozen=True)
@@ -33,6 +37,7 @@ class Prediction:
     fallback_reason: str = ""
     candidates: tuple[str, ...] = ()
     audio_result: WhisperResult | None = None
+    fusion_gate: float = 0.0
 
     @property
     def raw(self):
@@ -54,6 +59,7 @@ class Window:
     audio_hints: tuple[tuple[str, float], ...] = ()
     acoustics: WhisperAcoustics | None = None
     audio_pcm: np.ndarray | None = None
+    audio_valid: np.ndarray | None = None
     abs_start: int = 0
     abs_stop: int | None = None
     start_time: float | None = None
@@ -64,7 +70,7 @@ class Window:
     moving_frames: int | None = None
     policy: str = DEFAULT_POLICY
     use_fair_raw_ctc: bool = True
-    use_hybrid_overlap: bool = False
+    use_hybrid_overlap: bool | None = None
     use_acoustic_bonus: bool = True
     use_lm_bonus: bool = True
 
@@ -89,7 +95,40 @@ class Window:
         english: English | None = None,
         *,
         whisper_asr: FaintWhisperASR | None = None,
+        av_fusion: AVFusionSession | None = None,
     ) -> Prediction:
+        # Check acoustic activity (<1 ms) FIRST so Whisper runs concurrently with visual encoding!
+        acoustics = self.acoustics
+        audio_hints = self.audio_hints
+        audio_result: WhisperResult | None = None
+        aud_enc: np.ndarray | None = None
+        fusion_gate = 0.0
+        used_av_fusion = False
+        audio_future: Future[tuple[np.ndarray | None, WhisperResult | None]] | None = None
+
+        if self.final and self.audio_pcm is not None and self.audio_pcm.size > 0:
+            if acoustics is None:
+                acoustics = analyze_whisper_acoustics(self.audio_pcm)
+            if acoustics.active and whisper_asr is not None and whisper_asr.available:
+                pcm_ref = self.audio_pcm
+                need_decode = not audio_hints
+
+                def _run_audio() -> tuple[np.ndarray | None, WhisperResult | None]:
+                    enc = (
+                        whisper_asr.encode_audio(pcm_ref)
+                        if hasattr(whisper_asr, "encode_audio")
+                        else None
+                    )
+                    res: WhisperResult | None = None
+                    if need_decode:
+                        if enc is not None and hasattr(whisper_asr, "transcribe_from_encoder"):
+                            res = whisper_asr.transcribe_from_encoder(enc)
+                        else:
+                            res = whisper_asr.transcribe_detailed(pcm_ref)
+                    return enc, res
+
+                audio_future = _AUDIO_POOL.submit(_run_audio)
+
         if hasattr(reader, "predict_features"):
             enc_feat, log_probs = reader.predict_features(self.crops)
         else:
@@ -104,33 +143,60 @@ class Window:
         raw_full = " ".join(w.text for w in words_all)
         is_overlap = bool(self.start or self.stop is not None)
 
-        # Compute acoustics and Whisper audio hints on the worker thread if raw PCM was attached.
-        acoustics = self.acoustics
-        audio_hints = self.audio_hints
-        audio_result: WhisperResult | None = None
-        if self.final and self.audio_pcm is not None and self.audio_pcm.size > 0:
-            if acoustics is None:
-                acoustics = analyze_whisper_acoustics(self.audio_pcm)
+        def _collect_audio() -> None:
+            nonlocal audio_future, aud_enc, audio_result, audio_hints
+            if audio_future is None:
+                return
+            aud_enc, audio_result = audio_future.result()
+            audio_future = None
             if (
-                acoustics.active
-                and not audio_hints
-                and whisper_asr is not None
-                and whisper_asr.available
+                not audio_hints
+                and audio_result is not None
+                and audio_result.text
+                and audio_result.confidence >= -0.85
             ):
-                audio_result = whisper_asr.transcribe_detailed(self.audio_pcm)
-                if audio_result.text and audio_result.confidence >= -0.85:
-                    audio_hints = ((audio_result.text, audio_result.confidence),)
+                audio_hints = ((audio_result.text, audio_result.confidence),)
+
+        # Only block before visual beam search if AV fusion needs `aud_enc` to fuse encoder features.
+        if (
+            audio_future is not None
+            and enc_feat is not None
+            and av_fusion is not None
+            and av_fusion.available
+        ):
+            _collect_audio()
+            if aud_enc is not None:
+                valid_25 = build_audio_valid_mask(
+                    len(self.crops),
+                    audio_valid_16k=self.audio_valid,
+                    acoustics_active=bool(acoustics and acoustics.active),
+                )
+                av_out = av_fusion.fuse(enc_feat, aud_enc, valid_25)
+                if av_out.used_fusion and av_out.fused_log_probs is not None:
+                    enc_feat = av_out.fused_feat
+                    log_probs = av_out.fused_log_probs
+                    fusion_gate = float(av_out.gate.mean())
+                    used_av_fusion = True
+                    words_all = decode(log_probs, reader.tokens)
+                    words = [w for w in words_all if self.start <= w.frame < stop]
+                    raw_owned = " ".join(w.text for w in words)
+                    raw_full = " ".join(w.text for w in words_all)
 
         # Policy "instant" stays on the fast CTC/ranker path.
-        # On overlapping cuts, hybrid attention is opt-in (`use_hybrid_overlap=True`) because the
-        # shipped v2.0.0 attention weights were trained on short complete sentences and regress
-        # mid-sentence cuts (188 vs 169 edits on 9 long coding clips); keep it ready for SW 3.
+        # On overlapping cuts, default to hybrid alignment automatically for SW3 visual weights
+        # (trained with same-speaker long-form stitching, improving overlap cuts 139 -> 115),
+        # while staying off by default on legacy SW2 weights (where mid-sentence cuts regressed).
+        hybrid_overlap_on = (
+            self.use_hybrid_overlap
+            if self.use_hybrid_overlap is not None
+            else (getattr(reader, "model_version", "sw2") == "sw3")
+        )
         use_hybrid = (
             self.final
             and self.policy != "instant"
             and enc_feat is not None
             and getattr(reader, "attention", None) is not None
-            and (not is_overlap or self.use_hybrid_overlap)
+            and (not is_overlap or hybrid_overlap_on)
         )
 
         if use_hybrid:
@@ -138,6 +204,7 @@ class Window:
             # attention hallucinate filler, and require genuine visual articulation + stronger
             # audio confidence before permitting an audio rescue.
             if not words_all:
+                _collect_audio()
                 if not audio_hints or is_overlap:
                     return Prediction([], "", branch="silence_gate", audio_result=audio_result)
                 audio_text, audio_conf = max(audio_hints, key=lambda kv: kv[1])
@@ -191,6 +258,8 @@ class Window:
                     raw_hyp = Hypothesis(raw_full, raw_toks, 0.0, 0.0, base_score - 0.5)
                 merged[raw_hyp.text] = raw_hyp
 
+            # Collect overlapped Whisper audio result now that visual beam search finished!
+            _collect_audio()
             if merged or audio_hints:
                 scored_cands: list[tuple[Hypothesis, float]] = [
                     (h, h.score) for h in merged.values()
@@ -274,7 +343,10 @@ class Window:
 
                 # Untrimmed window: confidence-calibrated & LM-guided Audio-Visual fusion.
                 ranked = vis_text
-                branch = "hybrid_raw_ctc" if (raw_full and vis_text == raw_full) else "hybrid_visual"
+                if used_av_fusion:
+                    branch = "av_fusion_raw_ctc" if (raw_full and vis_text == raw_full) else "av_fusion"
+                else:
+                    branch = "hybrid_raw_ctc" if (raw_full and vis_text == raw_full) else "hybrid_visual"
                 if audio_hints:
                     audio_text, audio_conf = max(audio_hints, key=lambda kv: kv[1])
                     if (
@@ -289,30 +361,39 @@ class Window:
                             branch = "audio_rescue"
                         elif audio_text != vis_text:
                             vis_per_word = vis_score / (max(1, len(vis_text.split())) ** 0.55)
-                            lm_bonus_a = 0.0
-                            lm_bonus_v = 0.0
-                            if self.use_lm_bonus and english is not None:
-                                pair_lm = english.scores([vis_text, audio_text])
-                                if pair_lm is not None and len(pair_lm) == 2:
-                                    lm_bonus_v = 0.15 * (
-                                        float(pair_lm[0]) / max(1, len(vis_text.split()))
-                                    )
-                                    lm_bonus_a = 0.15 * (
-                                        float(pair_lm[1]) / max(1, len(audio_text.split()))
-                                    )
-                            if (audio_conf - 0.05 + lm_bonus_a) > (vis_per_word + lm_bonus_v):
-                                ranked = audio_text
-                                branch = "boost_audio"
+                            v_agree = viseme_agreement(vis_text, audio_text)
+                            # Bystander protection: block unrelated audio whose lip-shape sequence
+                            # contradicts the visible speaker's articulation.
+                            min_agree = 0.35 if vis_per_word < -1.8 else 0.42
+                            if v_agree >= min_agree:
+                                lm_bonus_a = 0.0
+                                lm_bonus_v = 0.0
+                                if self.use_lm_bonus and english is not None:
+                                    pair_lm = english.scores([vis_text, audio_text])
+                                    if pair_lm is not None and len(pair_lm) == 2:
+                                        lm_bonus_v = 0.15 * (
+                                            float(pair_lm[0]) / max(1, len(vis_text.split()))
+                                        )
+                                        lm_bonus_a = 0.15 * (
+                                            float(pair_lm[1]) / max(1, len(audio_text.split()))
+                                        )
+                                if (audio_conf - 0.05 + lm_bonus_a) > (vis_per_word + lm_bonus_v):
+                                    ranked = audio_text
+                                    branch = "boost_audio"
+                            else:
+                                branch = "bystander_blocked"
                 return Prediction(
                     words,
                     ranked,
                     branch=branch,
                     candidates=candidate_texts,
                     audio_result=audio_result,
+                    fusion_gate=fusion_gate,
                 )
 
         # Drafts and non-attention/legacy readers. At an overlap boundary without attention,
         # use CTC word timestamps so sentence-level reranking cannot bring back committed words.
+        _collect_audio()
         ranked = raw_owned
         branch = "ctc_draft" if not self.final else "ctc_final"
         if english and words and not is_overlap:

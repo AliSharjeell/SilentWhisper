@@ -3,6 +3,7 @@
 import base64
 import gc
 import json
+import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +11,21 @@ from time import perf_counter
 
 import cv2
 
-from .assets import HF_REPO, ROOT, ensure_all_models, missing_bytes, models_ready
+from .assets import (
+    DEFAULT_MODEL_ID,
+    HF_REPO,
+    MODEL_CATALOG,
+    ROOT,
+    delete_model_bundle,
+    ensure_all_models,
+    first_installed_model,
+    list_model_catalog,
+    missing_bytes,
+    model_display_name,
+    models_ready,
+    normalize_model_id,
+)
+from .av_fusion import AVFusionSession
 from .camera import WarmCamera
 from .devices import list_devices
 from .dictation import Paragraph, correct_test, local_profile
@@ -107,12 +122,14 @@ class Writer:
 class RuntimePool:
     """Keep models, face tracker and webcam warm between sessions until an idle timeout."""
 
-    def __init__(self, unload_minutes: int = 5):
+    def __init__(self, unload_minutes: int = 5, model_id: str | None = None):
         self._lock = threading.Lock()
+        self.model_id: str = normalize_model_id(model_id)
         self.reader: Reader | None = None
         self.english: English | None = None
         self.tracker: Tracker | None = None
         self.whisper_asr: FaintWhisperASR | None = None
+        self.av_fusion: AVFusionSession | None = None
         self.camera = WarmCamera()
         self.unload_minutes = unload_minutes
         self._timer: threading.Timer | None = None
@@ -136,15 +153,25 @@ class RuntimePool:
     def ensure_loaded(self, announce_loading: bool = True) -> tuple[Reader, English, Tracker]:
         with self._lock:
             self._cancel_timer_locked()
-            need_reader = self.reader is None
+            target_model = self.model_id
+            need_reader = (
+                self.reader is None
+                or getattr(self.reader, "model_id", target_model) != target_model
+            )
             need_english = self.english is None
             need_tracker = self.tracker is None
             if not (need_reader or need_english or need_tracker):
                 return self.reader, self.english, self.tracker
         if announce_loading:
             emit("loading")
+        def _build_reader():
+            try:
+                return Reader(model_id=target_model)
+            except TypeError:
+                return Reader()
+
         with ThreadPoolExecutor(max_workers=3, thread_name_prefix="warmup") as pool:
-            f_reader = pool.submit(Reader) if need_reader else None
+            f_reader = pool.submit(_build_reader) if need_reader else None
             f_english = pool.submit(English) if need_english else None
             f_tracker = pool.submit(Tracker) if need_tracker else None
             new_reader = f_reader.result() if f_reader else None
@@ -157,9 +184,35 @@ class RuntimePool:
                 self.english = new_english
             if new_tracker is not None:
                 self.tracker = new_tracker
+            active_id = self.model_id
             result = (self.reader, self.english, self.tracker)
-        emit("ready", replay=REPLAY.is_file(), loaded=True)
+        emit(
+            "ready",
+            replay=REPLAY.is_file(),
+            loaded=True,
+            modelId=active_id,
+            modelName=model_display_name(active_id),
+        )
         return result
+
+    def set_model(self, model_id: str) -> None:
+        target = normalize_model_id(model_id)
+        with self._lock:
+            if self._active:
+                raise RuntimeError("Stop dictation before switching models.")
+            prev = self.model_id
+            self.model_id = target
+            # Keep SmolLM2-360M & MediaPipe warm; only reload visual if visual family changed.
+            same_visual = {prev, target} <= {"sw3-pro", "sw3-flash"}
+            if not same_visual:
+                self.reader = None
+            elif self.reader is not None:
+                self.reader.model_id = target
+            self.whisper_asr = None
+            self.av_fusion = None
+        gc.collect()
+        self.ensure_loaded(announce_loading=True)
+        emit("models", activeModel=target, models=list_model_catalog(active_model=target))
 
     def begin_session(self, unload_minutes: int | None = None):
         with self._lock:
@@ -214,13 +267,34 @@ class RuntimePool:
 
     def ensure_whisper_asr(self) -> FaintWhisperASR:
         with self._lock:
-            if self.whisper_asr is not None:
+            target_model = self.model_id
+            if (
+                self.whisper_asr is not None
+                and getattr(self.whisper_asr, "model_id", target_model) == target_model
+            ):
                 return self.whisper_asr
-        asr = FaintWhisperASR()
+        try:
+            asr = FaintWhisperASR(model_id=target_model)
+        except TypeError:
+            asr = FaintWhisperASR()
+        try:
+            asr.model_id = target_model
+        except AttributeError:
+            pass
         with self._lock:
-            if self.whisper_asr is None:
+            if self.model_id == target_model:
                 self.whisper_asr = asr
-            return self.whisper_asr
+            return asr
+
+    def ensure_av_fusion(self) -> AVFusionSession:
+        with self._lock:
+            if self.av_fusion is not None:
+                return self.av_fusion
+        fusion = AVFusionSession()
+        with self._lock:
+            if self.av_fusion is None:
+                self.av_fusion = fusion
+            return self.av_fusion
 
     def unload(self, expected_gen: int | None = None):
         had_any = False
@@ -236,6 +310,7 @@ class RuntimePool:
                     self.english is not None,
                     self.tracker is not None,
                     self.whisper_asr is not None,
+                    self.av_fusion is not None,
                     self.camera.index is not None,
                 )
             )
@@ -246,6 +321,7 @@ class RuntimePool:
             self.reader = None
             self.english = None
             self.whisper_asr = None
+            self.av_fusion = None
         if had_any:
             gc.collect()
             emit("unloaded")
@@ -260,6 +336,7 @@ class RuntimePool:
             self.reader = None
             self.english = None
             self.whisper_asr = None
+            self.av_fusion = None
 
 
 class Session:
@@ -333,6 +410,11 @@ class Session:
                         if (faint_enabled and req["mode"] != "replay")
                         else None
                     )
+                    av_fusion = (
+                        self.pool.ensure_av_fusion()
+                        if (faint_enabled and req["mode"] != "replay")
+                        else None
+                    )
                     english.set_terms(self.terms)
                     english.set_context("")
                     if not self.stop.is_set() and not self.cancel_event.is_set():
@@ -355,6 +437,7 @@ class Session:
                             policy=policy,
                             on_status=lambda message: emit("warning", message=message),
                             whisper_asr=whisper_asr,
+                            av_fusion=av_fusion,
                         )
                 finally:
                     if self.writer:
@@ -383,7 +466,13 @@ class Session:
             emit("error", message="Couldn't save the local correction.")
 
 
-def _install_models(pool: RuntimePool):
+def _install_models(
+    pool: RuntimePool,
+    model_id: str | None = None,
+    *,
+    context: str = "onboarding",
+):
+    target_id = normalize_model_id(model_id or pool.model_id)
     last_emit = 0.0
     last_name = ""
     start_time = perf_counter()
@@ -391,6 +480,21 @@ def _install_models(pool: RuntimePool):
     ema_speed = 0.0
     prev_done = 0
     prev_time = start_time
+
+    def emit_progress(name: str, done: int, total: int, pct: int, speed: int, eta: int | None):
+        payload: dict = {
+            "stage": "models",
+            "modelId": target_id,
+            "modelName": model_display_name(target_id),
+            "file": name,
+            "done": done,
+            "total": total,
+            "pct": pct,
+            "speedBps": speed,
+        }
+        if eta is not None:
+            payload["etaSec"] = eta
+        emit("download" if context == "onboarding" else "model_download", **payload)
 
     def progress(name: str, done: int, total: int):
         nonlocal last_emit, last_name, baseline_done, ema_speed, prev_done, prev_time
@@ -411,32 +515,21 @@ def _install_models(pool: RuntimePool):
             last_name = name
             remaining = max(0, total - done)
             eta = int(remaining / ema_speed) if ema_speed > 50_000 and remaining > 0 else None
-            payload = {
-                "stage": "models",
-                "file": name,
-                "done": done,
-                "total": total,
-                "pct": pct,
-                "speedBps": int(ema_speed),
-            }
-            if eta is not None:
-                payload["etaSec"] = eta
-            emit("download", **payload)
+            emit_progress(name, done, total, pct, int(ema_speed), eta)
 
     try:
-        emit(
-            "download",
-            stage="models",
-            file="Connecting to HuggingFace…",
-            done=0,
-            total=missing_bytes(),
-            pct=0,
-            speedBps=0,
-        )
-        ensure_all_models(on_progress=progress)
-        pool.ensure_loaded(announce_loading=True)
-    except Exception as exc:  # noqa: BLE001 - report download errors cleanly to onboarding UI
-        emit("onboarding_error", message=str(exc))
+        need = missing_bytes(model_id=target_id)
+        emit_progress("Connecting to HuggingFace…", 0, need, 0, 0, None)
+        ensure_all_models(on_progress=progress, model_id=target_id)
+        if context == "sidebar":
+            emit("model_download_done", modelId=target_id)
+        pool.set_model(target_id)
+    except Exception as exc:  # noqa: BLE001 - report download errors cleanly to UI
+        if context == "onboarding":
+            emit("onboarding_error", message=str(exc))
+        else:
+            emit("model_download_error", modelId=target_id, message=str(exc))
+            emit("models", activeModel=pool.model_id, models=list_model_catalog(active_model=pool.model_id))
 
 
 def main():
@@ -445,36 +538,107 @@ def main():
 
         comtypes.client.GetModule("UIAutomationCore.dll")
     cv2.setNumThreads(1)
-    pool = RuntimePool()
+    requested_model = normalize_model_id(os.environ.get("SILENT_WHISPER_MODEL"))
+    boot_model = requested_model
+    if not models_ready(model_id=requested_model):
+        fallback = first_installed_model()
+        if fallback is not None:
+            boot_model = fallback
+    pool = RuntimePool(model_id=boot_model)
     installer: threading.Thread | None = None
     emit("devices", **list_devices())
-    if models_ready():
+    emit("models", activeModel=pool.model_id, models=list_model_catalog(active_model=pool.model_id))
+    if models_ready(model_id=pool.model_id):
         pool.ensure_loaded(announce_loading=False)
     else:
-        emit("onboarding", missingBytes=missing_bytes(), repo=HF_REPO)
+        emit(
+            "onboarding",
+            missingBytes=missing_bytes(model_id=DEFAULT_MODEL_ID),
+            repo=HF_REPO,
+            defaultModel=DEFAULT_MODEL_ID,
+            models=list_model_catalog(active_model=DEFAULT_MODEL_ID),
+        )
     current = None
     try:
         for line in sys.stdin:
             request = json.loads(line)
-            if request["action"] == "install_models":
+            action = request.get("action")
+            if action == "install_models":
                 if installer is None or not installer.is_alive():
-                    installer = threading.Thread(target=_install_models, args=(pool,), daemon=True)
+                    mid = normalize_model_id(request.get("modelId") or pool.model_id)
+                    ctx = str(request.get("context") or "onboarding")
+                    installer = threading.Thread(
+                        target=_install_models,
+                        args=(pool, mid),
+                        kwargs={"context": ctx},
+                        daemon=True,
+                    )
                     installer.start()
-            elif request["action"] == "list_devices":
+            elif action == "select_model":
+                active_session = current is not None and current.thread.is_alive()
+                mid = str(request.get("modelId") or "")
+                if mid not in MODEL_CATALOG:
+                    emit("error", message=f"Unknown model: {mid}")
+                elif active_session:
+                    emit("error", message="Stop dictation before switching models.")
+                elif installer is not None and installer.is_alive():
+                    emit("error", message="Wait for the current model download to finish.")
+                elif models_ready(model_id=mid):
+                    try:
+                        pool.set_model(mid)
+                    except Exception as exc:  # noqa: BLE001
+                        emit("error", message=str(exc))
+                else:
+                    installer = threading.Thread(
+                        target=_install_models,
+                        args=(pool, mid),
+                        kwargs={"context": "sidebar"},
+                        daemon=True,
+                    )
+                    installer.start()
+            elif action == "delete_model":
+                active_session = current is not None and current.thread.is_alive()
+                mid = str(request.get("modelId") or "")
+                if active_session:
+                    emit("error", message="Stop dictation before deleting models.")
+                elif installer is not None and installer.is_alive():
+                    emit("error", message="Wait for the current model download to finish.")
+                else:
+                    try:
+                        res = delete_model_bundle(mid, active_model=pool.model_id)
+                        emit(
+                            "models",
+                            activeModel=pool.model_id,
+                            models=res["models"],
+                        )
+                        emit(
+                            "model_deleted",
+                            modelId=mid,
+                            freedBytes=res["freedBytes"],
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        emit("error", message=str(exc))
+            elif action == "list_models":
+                emit(
+                    "models",
+                    activeModel=pool.model_id,
+                    models=list_model_catalog(active_model=pool.model_id),
+                )
+            elif action == "list_devices":
                 active_session = current is not None and current.thread.is_alive()
                 emit("devices", **list_devices(refresh=not active_session))
-            elif request["action"] == "stop":
+            elif action == "stop":
                 if current:
                     current.stop.set()
-            elif request["action"] == "cancel":
+            elif action == "cancel":
                 if current:
                     current.cancel_event.set()
                     current.stop.set()
-            elif request["action"] == "correct" and current:
+            elif action == "correct" and current:
                 current.correct(request["text"])
-            elif request["action"] == "configure":
+            elif action == "configure":
                 pool.configure(request.get("unloadMinutes", 5), request.get("camera"))
-            elif request["action"] == "start" and request["mode"] in {"test", "live", "replay"}:
+            elif action == "start" and request["mode"] in {"test", "live", "replay"}:
                 if current:
                     current.stop.set()
                     current.thread.join()

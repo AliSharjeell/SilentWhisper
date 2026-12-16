@@ -62,11 +62,50 @@ def greedy(log_probs: np.ndarray, tokens: list[str]) -> str:
 
 
 class Reader:
-    def __init__(self, threads: int = 8, directory: Path = MODELS):
+    def __init__(self, threads: int = 8, directory: Path = MODELS, model_id: str | None = None):
+        sw3_encoder = directory / "sw3_encoder_ctc.int8.onnx"
+        sw3_decoder = directory / "sw3_decoder_attn.int8.onnx"
         sw2_encoder = directory / "sw2_encoder_ctc.int8.onnx"
         sw2_decoder = directory / "sw2_decoder_attn.int8.onnx"
-        if not sw2_encoder.is_file():
-            ensure_models(directory)
+        sw1_encoder = directory / "lipread_ctc.int8.onnx"
+
+        if model_id in ("sw3-pro", "sw3-flash"):
+            if not sw3_encoder.is_file():
+                ensure_models(directory, model_id=model_id)
+            encoder_path = sw3_encoder
+            decoder_path = sw3_decoder
+            self.model_version = "sw3"
+        elif model_id == "sw2":
+            if not sw2_encoder.is_file():
+                ensure_models(directory, model_id="sw2")
+            encoder_path = sw2_encoder
+            decoder_path = sw2_decoder
+            self.model_version = "sw2"
+        elif model_id == "sw1":
+            if not sw1_encoder.is_file():
+                ensure_models(directory, model_id="sw1")
+            encoder_path = sw1_encoder
+            decoder_path = None
+            self.model_version = "sw1"
+        else:
+            if not sw3_encoder.is_file() and not sw2_encoder.is_file() and not sw1_encoder.is_file():
+                ensure_models(directory)
+            if sw3_encoder.is_file():
+                encoder_path = sw3_encoder
+                decoder_path = sw3_decoder if sw3_decoder.is_file() else sw2_decoder
+                self.model_version = "sw3"
+            elif sw2_encoder.is_file():
+                encoder_path = sw2_encoder
+                decoder_path = sw2_decoder
+                self.model_version = "sw2"
+            else:
+                encoder_path = sw1_encoder
+                decoder_path = None
+                self.model_version = "sw1"
+
+        self.model_id = model_id or (
+            "sw3-pro" if self.model_version == "sw3" else self.model_version
+        )
         self.tokens = json.loads((directory / "tokens.json").read_text(encoding="utf-8"))
         self.adapter = None
         self.directory = directory
@@ -75,7 +114,6 @@ class Reader:
         options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         options.add_session_config_entry("session.intra_op.spin_duration_us", "1000")
-        encoder_path = sw2_encoder if sw2_encoder.is_file() else (directory / "lipread_ctc.int8.onnx")
         self.session = ort.InferenceSession(
             str(encoder_path),
             sess_options=options,
@@ -84,8 +122,8 @@ class Reader:
         output_names = [o.name for o in self.session.get_outputs()]
         self.has_features = "enc_feat" in output_names
         self.attention: AttentionDecoder | None = (
-            AttentionDecoder(self.tokens, sw2_decoder, threads=threads)
-            if (self.has_features and sw2_decoder.is_file())
+            AttentionDecoder(self.tokens, decoder_path, threads=threads)
+            if (self.has_features and decoder_path is not None and decoder_path.is_file())
             else None
         )
 

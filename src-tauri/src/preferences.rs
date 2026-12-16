@@ -15,6 +15,14 @@ fn default_faint_whisper() -> bool {
     true
 }
 
+pub fn default_model() -> String {
+    "sw3-pro".into()
+}
+
+pub fn valid_model_id(id: &str) -> bool {
+    matches!(id, "sw3-pro" | "sw3-flash" | "sw2" | "sw1")
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Settings {
     pub shortcut: String,
@@ -22,6 +30,8 @@ pub struct Settings {
     pub whisper: bool,
     #[serde(rename = "faintWhisper", default = "default_faint_whisper")]
     pub faint_whisper: bool,
+    #[serde(default = "default_model")]
+    pub model: String,
     pub camera: u8,
     #[serde(default)]
     pub microphone: String,
@@ -61,6 +71,7 @@ pub fn load(app: &AppHandle) -> Settings {
             shortcut: "Ctrl+Space".into(),
             whisper: false,
             faint_whisper: default_faint_whisper(),
+            model: default_model(),
             camera: 0,
             microphone: String::new(),
             theme: "dark".into(),
@@ -71,6 +82,9 @@ pub fn load(app: &AppHandle) -> Settings {
         });
     // Legacy Whisper mode is retired and hidden from the UI.
     settings.whisper = false;
+    if !valid_model_id(&settings.model) {
+        settings.model = default_model();
+    }
     let requested = settings.shortcut.clone();
     settings.shortcut = [
         requested.as_str(),
@@ -104,6 +118,7 @@ pub fn save(app: AppHandle, mut settings: Settings) -> Result<Settings, String> 
     }
     if settings.camera > 32
         || settings.microphone.len() > 256
+        || !valid_model_id(&settings.model)
         || !matches!(settings.theme.as_str(), "light" | "dark" | "system")
         || !matches!(settings.unload_minutes, -1 | 0 | 1 | 5 | 15 | 30)
     {
@@ -143,4 +158,17 @@ pub fn save(app: AppHandle, mut settings: Settings) -> Result<Settings, String> 
         .unwrap()
         .configure(&settings);
     Ok(settings)
+}
+
+pub fn set_model_pref(app: &AppHandle, model_id: &str) -> Result<Settings, String> {
+    if !valid_model_id(model_id) {
+        return Err(format!("Unsupported model: {model_id}"));
+    }
+    let prefs = app.state::<Mutex<Settings>>();
+    let mut guard = prefs.lock().unwrap();
+    guard.model = model_id.to_owned();
+    let updated = guard.clone();
+    let file = path(app)?;
+    fs::write(file, serde_json::to_vec(&updated).unwrap()).map_err(|e| e.to_string())?;
+    Ok(updated)
 }

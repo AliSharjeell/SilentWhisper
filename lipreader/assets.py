@@ -1,4 +1,6 @@
-"""Fetch pinned Silent Whisper 2 INT8 ONNX models (Visual Hybrid, Faint Whisper & SmolLM2-360M)."""
+"""Fetch, verify, switch, and manage local Silent Whisper INT8 ONNX model bundles (v1, v2, v3 Flash, v3 Pro)."""
+
+from __future__ import annotations
 
 import hashlib
 import os
@@ -15,30 +17,109 @@ ROOT = Path(__file__).resolve().parents[1]
 _ENV_MODELS = os.environ.get("SILENT_WHISPER_MODELS_DIR")
 MODELS = Path(_ENV_MODELS) if _ENV_MODELS else (ROOT / "models")
 
-HF_REPO = "alisharjeell/silent-whisper-v2"
+HF_REPO_V1 = "alisharjeell/SilentWhisper1"
+HF_REPO_V2 = "alisharjeell/SilentWhisper2"
+HF_REPO_V3 = "alisharjeell/SilentWhisper3"
+HF_REPO = HF_REPO_V3
+
+DEFAULT_MODEL_ID = "sw3-pro"
+MODEL_IDS = ("sw3-pro", "sw3-flash", "sw2", "sw1")
+
 RANGE_WORKERS = 6
 RANGE_THRESHOLD = 8 * 1024 * 1024
 CHUNK_SIZE = 512 * 1024
 
+BASE_V1 = f"https://huggingface.co/{HF_REPO_V1}/resolve/main"
+BASE_V2 = f"https://huggingface.co/{HF_REPO_V2}/resolve/main"
+BASE_V3 = f"https://huggingface.co/{HF_REPO_V3}/resolve/main"
+BASE = BASE_V3
+
 FRIENDLY_NAMES = {
     "tokens.json": "Visual vocabulary",
+    "lipread_ctc.int8.onnx": "SW 1 Visual Encoder (CTC · 194 MB)",
     "sw2_encoder_ctc.int8.onnx": "SW 2 Visual Encoder (Conformer · 220 MB)",
     "sw2_decoder_attn.int8.onnx": "SW 2 Attention Decoder (6-Layer · 77 MB)",
-    "sw2_faint_whisper_encoder.int8.onnx": "Faint-Whisper Encoder (10 MB)",
-    "sw2_faint_whisper_decoder.int8.onnx": "Faint-Whisper Decoder (48 MB)",
+    "sw2_faint_whisper_encoder.int8.onnx": "SW 2 Faint-Whisper Encoder (10 MB)",
+    "sw2_faint_whisper_decoder.int8.onnx": "SW 2 Faint-Whisper Decoder (48 MB)",
+    "sw3_encoder_ctc.int8.onnx": "SW 3 Visual Encoder (Stage 1B · 220 MB)",
+    "sw3_decoder_attn.int8.onnx": "SW 3 Attention Decoder (6-Layer · 77 MB)",
+    "sw3_small_en_encoder.int8.onnx": "SW 3 Pro Acoustic Encoder (small.en · 88 MB)",
+    "sw3_small_en_decoder_init.int8.onnx": "SW 3 Pro KV Decoder Prefill (186 MB)",
+    "sw3_small_en_decoder_step.int8.onnx": "SW 3 Pro KV Decoder Step (172 MB)",
+    "sw3_base_en_encoder.int8.onnx": "SW 3 Flash Acoustic Encoder (base.en · 22 MB)",
+    "sw3_base_en_decoder_init.int8.onnx": "SW 3 Flash KV Decoder Prefill (76 MB)",
+    "sw3_base_en_decoder_step.int8.onnx": "SW 3 Flash KV Decoder Step (73 MB)",
     "faint_whisper_tokenizer.json": "Faint-Whisper tokenizer",
     "smollm2_config.json": "Language model config",
     "smollm2_tokenizer.json": "English tokenizer",
     "smollm2_360m_int8.onnx": "English language model (SmolLM2-360M · 346 MB)",
 }
 
-BASE = f"https://huggingface.co/{HF_REPO}/resolve/main"
-FILES = {
-    "tokens.json": (
-        "97f0f20cfebadaf51f7cdb9e7a26835fa0fbd6a956701434e899a4f9934d979c",
-        "tokens.json",
-        78_452,
+_TOKENS_ENTRY = (
+    "97f0f20cfebadaf51f7cdb9e7a26835fa0fbd6a956701434e899a4f9934d979c",
+    "tokens.json",
+    78_452,
+)
+_FW_TOK_ENTRY = (
+    "287537d5be89a39bd18e7e3875ad9900faa668493fb759392b8f52a492eca5db",
+    "faint_whisper_tokenizer.json",
+    3_855_707,
+)
+
+SW3_VISUAL_FILES = {
+    "tokens.json": _TOKENS_ENTRY,
+    "sw3_encoder_ctc.int8.onnx": (
+        "5045740c5429a85ef3eecf940e1820b21b063b16297c9d2111650f1b030f3260",
+        "sw3_encoder_ctc.int8.onnx",
+        230_736_868,
     ),
+    "sw3_decoder_attn.int8.onnx": (
+        "73c85ca2f0d61b5da72c828e8901454d192432288e048c053cdba7ce3eb9cbd5",
+        "sw3_decoder_attn.int8.onnx",
+        80_707_935,
+    ),
+}
+
+SW3_PRO_ACOUSTIC_FILES = {
+    "sw3_small_en_encoder.int8.onnx": (
+        "16e16dbfd7eee6997705d3e49514f82353143a98d230906542d6954a53d5eedc",
+        "sw3_small_en_encoder.int8.onnx",
+        92_623_598,
+    ),
+    "sw3_small_en_decoder_init.int8.onnx": (
+        "203e7e7c102703272c162c5de596ebe162b60bd375bf544bfbc40a646b348c00",
+        "sw3_small_en_decoder_init.int8.onnx",
+        195_224_931,
+    ),
+    "sw3_small_en_decoder_step.int8.onnx": (
+        "519a515ad84c72e73f4a9b0f0c5f89936cf14fc2a56f6cd7d80d42a06a47de58",
+        "sw3_small_en_decoder_step.int8.onnx",
+        180_792_045,
+    ),
+    "faint_whisper_tokenizer.json": _FW_TOK_ENTRY,
+}
+
+SW3_FLASH_ACOUSTIC_FILES = {
+    "sw3_base_en_encoder.int8.onnx": (
+        "d52e22d79bce2a2a291416e391f980f0d8b6d60f669d77a49a022f1875b89c72",
+        "sw3_base_en_encoder.int8.onnx",
+        23_274_709,
+    ),
+    "sw3_base_en_decoder_init.int8.onnx": (
+        "4fbff23dab98ad26e6ca1e3309ff15c6ffbe1522322fe514a8039b2ee66f8b51",
+        "sw3_base_en_decoder_init.int8.onnx",
+        79_382_635,
+    ),
+    "sw3_base_en_decoder_step.int8.onnx": (
+        "2f210623dfe88403bdc87cb777abde478882b974779e4156e1abfcdbef2c7fee",
+        "sw3_base_en_decoder_step.int8.onnx",
+        76_120_967,
+    ),
+    "faint_whisper_tokenizer.json": _FW_TOK_ENTRY,
+}
+
+SW2_FILES = {
+    "tokens.json": _TOKENS_ENTRY,
     "sw2_encoder_ctc.int8.onnx": (
         "519c1a8be0cda9bd3a4efb2ee5c6505bb64e2d6dfa56ff412745b7f33e4777ef",
         "sw2_encoder_ctc.int8.onnx",
@@ -59,11 +140,22 @@ FILES = {
         "sw2_faint_whisper_decoder.int8.onnx",
         50_106_797,
     ),
-    "faint_whisper_tokenizer.json": (
-        "287537d5be89a39bd18e7e3875ad9900faa668493fb759392b8f52a492eca5db",
-        "faint_whisper_tokenizer.json",
-        3_855_707,
+    "faint_whisper_tokenizer.json": _FW_TOK_ENTRY,
+}
+
+SW1_FILES = {
+    "tokens.json": _TOKENS_ENTRY,
+    "lipread_ctc.int8.onnx": (
+        "da02d72ee472eb3d7d50f7dd309bfe81973acb4cac8bb770dd86aa97872f195b",
+        "lipread_ctc.int8.onnx",
+        203_357_712,
     ),
+}
+
+# Default bundle for direct `ensure_models()` calls: Silent Whisper 3 Pro.
+FILES: dict[str, str | tuple[str, str, int]] = {
+    **SW3_VISUAL_FILES,
+    **SW3_PRO_ACOUSTIC_FILES,
 }
 
 SMOLLM_REV = "539c1088be2dcd673c39059d25a6bc4aec625504"
@@ -103,7 +195,64 @@ LEGACY_ENGLISH_FILES = {
     ),
 }
 
+MODEL_CATALOG: dict[str, dict] = {
+    "sw3-pro": {
+        "id": "sw3-pro",
+        "name": "Silent Whisper 3 Pro",
+        "shortName": "SW 3 Pro",
+        "badge": "Recommended",
+        "description": "Best accuracy · 4.2% Whisper WER & long coding",
+        "repo": HF_REPO_V3,
+        "base": BASE_V3,
+        "files": {**SW3_VISUAL_FILES, **SW3_PRO_ACOUSTIC_FILES},
+        "supports_faint_whisper": True,
+    },
+    "sw3-flash": {
+        "id": "sw3-flash",
+        "name": "Silent Whisper 3 Flash",
+        "shortName": "SW 3 Flash",
+        "badge": "Fast <1s",
+        "description": "Fastest SW 3 · 9.3% Whisper WER at 763 ms CPU",
+        "repo": HF_REPO_V3,
+        "base": BASE_V3,
+        "files": {**SW3_VISUAL_FILES, **SW3_FLASH_ACOUSTIC_FILES},
+        "supports_faint_whisper": True,
+    },
+    "sw2": {
+        "id": "sw2",
+        "name": "Silent Whisper 2",
+        "shortName": "SW 2",
+        "badge": "Legacy",
+        "description": "v2 hybrid Conformer + Tiny Faint Whisper",
+        "repo": HF_REPO_V2,
+        "base": BASE_V2,
+        "files": SW2_FILES,
+        "supports_faint_whisper": True,
+    },
+    "sw1": {
+        "id": "sw1",
+        "name": "Silent Whisper 1",
+        "shortName": "SW 1",
+        "badge": "Classic",
+        "description": "Original v1 camera-only CTC · lightest install",
+        "repo": HF_REPO_V1,
+        "base": BASE_V1,
+        "files": SW1_FILES,
+        "supports_faint_whisper": False,
+    },
+}
+
 ProgressFn = Callable[[str, int, int], None]
+
+
+def normalize_model_id(model_id: str | None) -> str:
+    if model_id and model_id in MODEL_CATALOG:
+        return model_id
+    return DEFAULT_MODEL_ID
+
+
+def model_display_name(model_id: str | None) -> str:
+    return MODEL_CATALOG[normalize_model_id(model_id)]["name"]
 
 
 def verify(path: Path, expected: str) -> bool:
@@ -117,35 +266,149 @@ def _spec(remote_name: str, entry: str | tuple[str, str, int]) -> tuple[str, str
     return entry
 
 
-def missing_bytes(directory: Path = MODELS) -> int:
-    """Return total bytes still needed to run Silent Whisper locally."""
+def model_file_specs(model_id: str | None = None) -> list[tuple[str, str, str, str, int, str]]:
+    """Return `(base, remote_name, digest, local_name, size, mirror_base)` for a full model bundle."""
+    mid = normalize_model_id(model_id)
+    entry_meta = MODEL_CATALOG[mid]
+    mirror = entry_meta["base"]
+    specs: list[tuple[str, str, str, str, int, str]] = []
+    for remote_name, entry in entry_meta["files"].items():
+        digest, local_name, size = _spec(remote_name, entry)
+        specs.append((entry_meta["base"], remote_name, digest, local_name, size, mirror))
+    for remote_name, entry in ENGLISH_FILES.items():
+        digest, local_name, size = _spec(remote_name, entry)
+        specs.append((ENGLISH_BASE, remote_name, digest, local_name, size, mirror))
+    return specs
+
+
+def _file_present_fast(directory: Path, local_name: str, size: int) -> bool:
+    target = directory / local_name
+    return target.is_file() and (size == 0 or target.stat().st_size == size)
+
+
+def missing_bytes(directory: Path = MODELS, model_id: str | None = None) -> int:
+    """Return exact bytes still needed to run the requested Silent Whisper model locally."""
     total = 0
-    for files in (FILES, ENGLISH_FILES):
-        for remote_name, entry in files.items():
-            digest, local_name, size = _spec(remote_name, entry)
-            target = directory / local_name
-            if not (
-                target.is_file() and (size == 0 or target.stat().st_size == size)
-            ) or not verify(target, digest):
-                total += size
+    for _base, _remote_name, digest, local_name, size, _mirror in model_file_specs(model_id):
+        target = directory / local_name
+        if not _file_present_fast(directory, local_name, size) or not verify(target, digest):
+            total += size
     return total
 
 
-def models_ready(directory: Path = MODELS) -> bool:
-    """Fast check whether all required v1 visual and English models are present."""
-    for files in (FILES, ENGLISH_FILES):
-        for remote_name, entry in files.items():
-            _, local_name, size = _spec(remote_name, entry)
-            target = directory / local_name
-            if not (target.is_file() and (size == 0 or target.stat().st_size == size)):
-                return False
+def missing_bytes_fast(directory: Path = MODELS, model_id: str | None = None) -> int:
+    """Fast size-check estimate of bytes still needed (avoids hashing gigabytes on every UI refresh)."""
+    total = 0
+    for _base, _remote_name, _digest, local_name, size, _mirror in model_file_specs(model_id):
+        if not _file_present_fast(directory, local_name, size):
+            total += size
+    return total
+
+
+def models_ready(directory: Path = MODELS, model_id: str | None = None) -> bool:
+    """Fast check whether all required visual, acoustic, and English files for `model_id` exist."""
+    for _base, _remote_name, _digest, local_name, size, _mirror in model_file_specs(model_id):
+        if not _file_present_fast(directory, local_name, size):
+            return False
     return True
+
+
+def first_installed_model(directory: Path = MODELS) -> str | None:
+    """Return highest-priority model ID currently installed locally, or None if none installed."""
+    for mid in MODEL_IDS:
+        if models_ready(directory, mid):
+            return mid
+    return None
+
+
+def list_model_catalog(
+    directory: Path = MODELS, active_model: str | None = None
+) -> list[dict]:
+    """Return full UI-ready model catalog with install status, missing download size & freeable size."""
+    active_id = normalize_model_id(active_model)
+    installed_map = {mid: models_ready(directory, mid) for mid in MODEL_IDS}
+    specs_map = {mid: model_file_specs(mid) for mid in MODEL_IDS}
+
+    out: list[dict] = []
+    for mid in MODEL_IDS:
+        meta = MODEL_CATALOG[mid]
+        specs = specs_map[mid]
+        total_b = sum(size for *_rest, size, _m in specs)
+        miss_b = missing_bytes_fast(directory, mid)
+        installed = installed_map[mid]
+
+        # Unique bytes = files belonging to `mid` that NO other currently installed model uses.
+        other_files: set[str] = set()
+        for oid in MODEL_IDS:
+            if oid != mid and installed_map[oid]:
+                other_files.update(local_name for _, _, _, local_name, _, _ in specs_map[oid])
+        unique_b = 0
+        if installed:
+            for _, _, _, local_name, size, _ in specs:
+                if local_name not in other_files and (directory / local_name).is_file():
+                    unique_b += (directory / local_name).stat().st_size
+
+        out.append(
+            {
+                "id": mid,
+                "name": meta["name"],
+                "shortName": meta["shortName"],
+                "badge": meta["badge"],
+                "description": meta["description"],
+                "repo": meta["repo"],
+                "installed": installed,
+                "active": mid == active_id and installed,
+                "selected": mid == active_id,
+                "totalBytes": total_b,
+                "missingBytes": miss_b,
+                "uniqueBytes": unique_b,
+                "canDelete": bool(installed and mid != active_id),
+                "supportsFaintWhisper": meta["supports_faint_whisper"],
+            }
+        )
+    return out
+
+
+def delete_model_bundle(
+    model_id: str,
+    directory: Path = MODELS,
+    active_model: str | None = None,
+) -> dict:
+    """Safely delete files unique to `model_id` without removing files shared by other installed models."""
+    if model_id not in MODEL_CATALOG:
+        raise ValueError(f"Unknown model: {model_id}")
+    active_id = normalize_model_id(active_model)
+    if model_id == active_id and models_ready(directory, active_id):
+        raise ValueError("Switch to another model before deleting the active model.")
+
+    protected: set[str] = set()
+    for oid in MODEL_IDS:
+        if oid != model_id and models_ready(directory, oid):
+            protected.update(local_name for _, _, _, local_name, _, _ in model_file_specs(oid))
+
+    removed: list[str] = []
+    freed = 0
+    for _, _, _, local_name, _, _ in model_file_specs(model_id):
+        if local_name in protected:
+            continue
+        target = directory / local_name
+        if target.is_file():
+            freed += target.stat().st_size
+            target.unlink()
+            removed.append(local_name)
+
+    return {
+        "deleted": model_id,
+        "freedBytes": freed,
+        "removedFiles": removed,
+        "models": list_model_catalog(directory, active_id),
+    }
 
 
 def _probe_range(url: str) -> tuple[str, int] | None:
     """Check whether the resolved URL supports HTTP byte ranges and return (final_url, size)."""
     try:
-        req = Request(url, headers={"Range": "bytes=0-0", "User-Agent": "SilentWhisper/2.0"})
+        req = Request(url, headers={"Range": "bytes=0-0", "User-Agent": "SilentWhisper/3.0"})
         with urlopen(req, timeout=20) as resp:
             if getattr(resp, "status", None) != 206:
                 return None
@@ -170,7 +433,6 @@ def _download_ranged(
     workers: int = RANGE_WORKERS,
 ) -> int:
     """Download a large file in parallel byte-range slices with per-slice retry."""
-    # Pre-size file so each worker writes safely to its disjoint byte range.
     with temp.open("wb") as out:
         out.truncate(total_size)
 
@@ -193,7 +455,7 @@ def _download_ranged(
                     url,
                     headers={
                         "Range": f"bytes={cursor}-{end}",
-                        "User-Agent": "SilentWhisper/2.0",
+                        "User-Agent": "SilentWhisper/3.0",
                     },
                 )
                 with urlopen(req, timeout=60) as src, temp.open("r+b") as out:
@@ -215,7 +477,6 @@ def _download_ranged(
                 raise OSError(f"Incomplete range {start}-{end} (stopped at {cursor})")
             except Exception as exc:  # noqa: BLE001 - retry transient range stream failures
                 last_err = exc
-                # Roll back partial slice progress before retrying cleanly from `start`.
                 with lock:
                     downloaded -= cursor - start
                 time.sleep(0.4 * (attempt + 1))
@@ -279,12 +540,16 @@ def ensure_models(
     *,
     english: bool = False,
     legacy: bool = False,
+    model_id: str | None = None,
     on_progress: ProgressFn | None = None,
 ) -> None:
     if legacy:
         base, files = LEGACY_ENGLISH_BASE, LEGACY_ENGLISH_FILES
     elif english:
         base, files = ENGLISH_BASE, ENGLISH_FILES
+    elif model_id is not None:
+        meta = MODEL_CATALOG[normalize_model_id(model_id)]
+        base, files = meta["base"], meta["files"]
     else:
         base, files = BASE, FILES
     directory.mkdir(exist_ok=True, parents=True)
@@ -317,27 +582,34 @@ def ensure_models(
         done += size
 
 
-def ensure_all_models(directory: Path = MODELS, on_progress: ProgressFn | None = None) -> None:
-    """Download both visual and SmolLM2-360M English models with multi-stream acceleration."""
-    all_specs = [(BASE, FILES), (ENGLISH_BASE, ENGLISH_FILES)]
-    flat = [
-        (base, remote_name, *_spec(remote_name, entry))
-        for base, files in all_specs
-        for remote_name, entry in files.items()
+def ensure_all_models(
+    directory: Path = MODELS,
+    on_progress: ProgressFn | None = None,
+    model_id: str | None = None,
+) -> None:
+    """Download visual, acoustic (if applicable), and SmolLM2-360M files for `model_id`."""
+    flat = model_file_specs(model_id)
+    # Count only missing bytes toward progress when switching/adding incremental models!
+    pending = [
+        item
+        for item in flat
+        if not ((directory / item[3]).is_file() and verify(directory / item[3], item[2]))
     ]
-    grand_total = sum(size for _, _, _, _, size in flat)
+    grand_total = sum(size for _, _, _, _, size, _ in pending)
+    if grand_total == 0:
+        if on_progress:
+            on_progress("Verified", 1, 1)
+        return
     done = 0
     directory.mkdir(exist_ok=True, parents=True)
-    mirror = f"https://huggingface.co/{HF_REPO}/resolve/main"
-    for base, remote_name, digest, local_name, size in flat:
+    for base, remote_name, digest, local_name, size, mirror in pending:
         target = directory / local_name
-        if target.is_file() and verify(target, digest):
-            done += size
-            if on_progress:
-                on_progress(FRIENDLY_NAMES.get(local_name, local_name), done, grand_total)
-            continue
+        urls = [f"{mirror}/{local_name}"]
+        primary = f"{base}/{remote_name}"
+        if primary not in urls:
+            urls.append(primary)
         last_err = None
-        for url in (f"{mirror}/{local_name}", f"{base}/{remote_name}"):
+        for url in urls:
             try:
                 _download_one(url, target, digest, local_name, size, done, grand_total, on_progress)
                 last_err = None

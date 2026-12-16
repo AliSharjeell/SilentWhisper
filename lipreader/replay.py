@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from .av_fusion import AVFusionSession
 from .dictation import Paragraph
 from .english import normalize
 from .faint_whisper import SAMPLE_RATE, FaintWhisperASR, FaintWhisperMonitor
@@ -115,6 +116,7 @@ def replay_turn(
     *,
     pcm: np.ndarray | None = None,
     whisper_asr: FaintWhisperASR | None = None,
+    av_fusion: AVFusionSession | None = None,
     profile: Profile | None = None,
     terms: Terms | None = None,
     mode: str = "desktop",
@@ -122,7 +124,7 @@ def replay_turn(
     policy: str = DEFAULT_POLICY,
     early_cut_from: int | None = None,
     use_fair_raw_ctc: bool = True,
-    use_hybrid_overlap: bool = False,
+    use_hybrid_overlap: bool | None = None,
     use_acoustic_bonus: bool = True,
     use_lm_bonus: bool = True,
     session_id: int = 1,
@@ -166,15 +168,17 @@ def replay_turn(
         )
         if monitor is None or not updated.final:
             return updated
+        valid_mask: np.ndarray | None = None
         if updated.start_time is not None and updated.end_time is not None:
-            sliced, _valid = monitor.snapshot_interval(updated.start_time, updated.end_time)
+            sliced, valid_mask = monitor.snapshot_interval(updated.start_time, updated.end_time)
             if sliced.size == 0:
                 sliced = monitor.snapshot(max(0.35, len(updated.crops) / float(FPS)))
+                valid_mask = None
         else:
             sliced = monitor.snapshot(max(0.35, len(updated.crops) / float(FPS)))
         if sliced.size > 0:
             audio_reached = True
-        return replace(updated, audio_pcm=sliced)
+        return replace(updated, audio_pcm=sliced, audio_valid=valid_mask)
 
     def handle_caption(cap: Caption) -> None:
         nonlocal draft_replacements, prev_draft_words
@@ -213,7 +217,7 @@ def replay_turn(
                 moving_frames=len(crops),
             )
             win = attach_audio(win)
-            pred = win.recognize(reader, english, whisper_asr=whisper_asr)
+            pred = win.recognize(reader, english, whisper_asr=whisper_asr, av_fusion=av_fusion)
             handle_caption(
                 Caption(
                     pred,
@@ -257,6 +261,7 @@ def replay_turn(
                 handle_caption,
                 english,
                 whisper_asr=whisper_asr,
+                av_fusion=av_fusion,
                 session_id=session_id,
                 trace=traces.append,
             )
@@ -279,7 +284,7 @@ def replay_turn(
                 win = seg.step(mouth, timestamp=last_ts)
                 if win is not None:
                     win = attach_audio(win)
-                    pred = win.recognize(reader, english, whisper_asr=whisper_asr)
+                    pred = win.recognize(reader, english, whisper_asr=whisper_asr, av_fusion=av_fusion)
                     cap = Caption(
                         pred,
                         win.final,
@@ -313,7 +318,7 @@ def replay_turn(
             tail = seg.finish()
             if tail is not None:
                 tail = attach_audio(tail)
-                pred = tail.recognize(reader, english, whisper_asr=whisper_asr)
+                pred = tail.recognize(reader, english, whisper_asr=whisper_asr, av_fusion=av_fusion)
                 cap = Caption(
                     pred,
                     True,

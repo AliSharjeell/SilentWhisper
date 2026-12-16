@@ -53,3 +53,40 @@ def test_parallel_ranged_download_reassembles_and_verifies(tmp_path, monkeypatch
     assets.ensure_models(tmp_path, on_progress=lambda name, done, total: seen.append((done, total)))
     assert (tmp_path / "big.onnx").read_bytes() == payload
     assert seen and seen[-1] == (len(payload), len(payload))
+
+
+def test_multi_model_catalog_and_safe_shared_file_deletion(tmp_path):
+    """Deleting a non-active model frees only its unique files and protects shared weights."""
+    # Seed dummy files matching exact sizes for sw3-pro, sw3-flash, and sw1
+    needed = set()
+    for mid in ("sw3-pro", "sw3-flash", "sw1"):
+        for _base, _remote, _digest, local_name, size, _mirror in assets.model_file_specs(mid):
+            needed.add((local_name, size))
+    for local_name, size in needed:
+        p = tmp_path / local_name
+        with p.open("wb") as f:
+            f.truncate(size)
+
+    catalog = {m["id"]: m for m in assets.list_model_catalog(tmp_path, active_model="sw3-pro")}
+    assert catalog["sw3-pro"]["installed"] and catalog["sw3-pro"]["active"]
+    assert not catalog["sw3-pro"]["canDelete"]
+    assert catalog["sw3-flash"]["installed"] and catalog["sw3-flash"]["canDelete"]
+    assert not catalog["sw2"]["installed"]
+    assert catalog["sw1"]["installed"] and catalog["sw1"]["canDelete"]
+    # Flash shares visual + English weights with Pro, so its uniqueBytes is ONLY base_en (~178.8 MB)
+    assert 170_000_000 < catalog["sw3-flash"]["uniqueBytes"] < 185_000_000
+
+    # Refuses to delete active model
+    with pytest.raises(ValueError, match="Switch to another model"):
+        assets.delete_model_bundle("sw3-pro", tmp_path, active_model="sw3-pro")
+
+    # Deleting sw3-flash frees base_en files while keeping sw3-pro & sw1 100% intact!
+    res = assets.delete_model_bundle("sw3-flash", tmp_path, active_model="sw3-pro")
+    assert res["deleted"] == "sw3-flash"
+    assert res["freedBytes"] == catalog["sw3-flash"]["uniqueBytes"]
+    assert assets.models_ready(tmp_path, "sw3-pro")
+    assert not assets.models_ready(tmp_path, "sw3-flash")
+    assert assets.models_ready(tmp_path, "sw1")
+    # Shared sw3 visual encoder is still intact
+    assert (tmp_path / "sw3_encoder_ctc.int8.onnx").is_file()
+    assert not (tmp_path / "sw3_base_en_encoder.int8.onnx").is_file()

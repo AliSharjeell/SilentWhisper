@@ -4,10 +4,11 @@ import { useEffect, useState } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Switch } from "glisse"
 import {
-  AudioLines, CircleAlert, Cpu, Globe2, Keyboard, Mic, Minus, Settings2,
+  AudioLines, CircleAlert, Globe2, Keyboard, Mic, Minus, Settings2,
   Square, X
 } from "lucide-react"
 import { useEngine } from "./engine"
+import { ModelPicker } from "./ModelPicker"
 import { Settings, Keys, Recorder, Theme } from "./Settings"
 import { Onboarding } from "./Onboarding"
 import { Studio } from "./Studio"
@@ -30,16 +31,8 @@ function App() {
   useEffect(() => {
     if (e.mode) setPage(0)
   }, [e.mode])
-  const modelName = e.modelName || "Silent Whisper 2"
-  const modelSubtitle = e.failure
-    ? "Offline"
-    : e.onboarding
-      ? "Setup required"
-      : !e.ready || e.loading
-        ? "Loading…"
-        : e.loaded
-          ? "On this device"
-          : "Sleeping · wakes on shortcut"
+  const activeModelMeta = e.models.find(m => m.id === e.modelId)
+  const supportsFaint = activeModelMeta ? activeModelMeta.supportsFaintWhisper : e.modelId !== "sw1"
   return <div className="shell">
     <aside>
       <div className="sidebar">
@@ -56,17 +49,14 @@ function App() {
         <SidebarUpdatePill session={s}/>
         <div className="quick">
           <div><Mic size={17}/> Faint Whisper Boost
-            <Switch aria-label="Faint Whisper Boost" title="Optional local mic boost for faint whispers"
-              disabled={!!e.mode} checked={!!p.faintWhisper}
+            <Switch aria-label="Faint Whisper Boost"
+              title={supportsFaint ? "Optional local mic boost for faint whispers" : "Silent Whisper 1 is camera-only"}
+              disabled={!!e.mode || !supportsFaint} checked={supportsFaint && !!p.faintWhisper}
               onCheckedChange={faintWhisper => s.save({faintWhisper})}/></div>
           <div><Keyboard size={17}/> Dictation shortcut</div>
           <Recorder session={s}/>
         </div>
-        <div className="model"><div className="chip"><Cpu size={18}/>
-          <i className={"dot" + (e.ready && e.loaded && !e.loading ? "" : " idle")}/></div>
-          <div><strong>{modelName}</strong>
-            <small>{modelSubtitle}</small></div>
-        </div>
+        <ModelPicker session={s}/>
         <Theme session={s}/>
       </div>
     </aside>

@@ -110,6 +110,45 @@ FRICATIVE_CHARS = frozenset("sfzhxc")
 PLOSIVE_CHARS = frozenset("ptk")
 NASAL_VOICED_CHARS = frozenset("mnlrvbdg")
 
+# 8-class English articulator/viseme map (groups visually indistinguishable homophenes together
+# while separating unrelated bystander sentences by ~0.50 normalized edit similarity).
+_VISEME_CLASSES: dict[str, str] = {
+    **dict.fromkeys("pbm", "B"),
+    **dict.fromkeys("fv", "F"),
+    **dict.fromkeys("wouq", "W"),
+    **dict.fromkeys("iy", "I"),
+    **dict.fromkeys("ae", "E"),
+    **dict.fromkeys("szcx", "S"),
+    **dict.fromkeys("tdnlr", "T"),
+    **dict.fromkeys("kghj", "K"),
+}
+
+
+def viseme_signature(text: str) -> str:
+    """Map English text to its collapsed 8-class articulator/viseme sequence."""
+    out: list[str] = []
+    for ch in text.lower():
+        cls = _VISEME_CLASSES.get(ch)
+        if cls and (not out or out[-1] != cls):
+            out.append(cls)
+    return "".join(out)
+
+
+def viseme_agreement(vis_text: str, audio_text: str) -> float:
+    """Normalized viseme similarity in [0.0, 1.0] to verify audio matches the visible lips."""
+    va = viseme_signature(vis_text)
+    vb = viseme_signature(audio_text)
+    if not va or not vb:
+        return 0.0
+    n, m = len(va), len(vb)
+    prev = list(range(m + 1))
+    for i, ca in enumerate(va, 1):
+        curr = [i] + [0] * m
+        for j, cb in enumerate(vb, 1):
+            curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (ca != cb))
+        prev = curr
+    return 1.0 - prev[-1] / float(max(n, m))
+
 
 @dataclass(frozen=True)
 class WhisperAcoustics:
@@ -539,43 +578,141 @@ def whisper_log_mel(audio: np.ndarray, n_frames: int = 3000) -> np.ndarray:
 
 
 class FaintWhisperASR:
-    """Runs our local 39M INT8 ONNX Faint-Whisper-Tiny acoustic model (~40 MB, ~45 ms CPU)."""
+    """Runs our local INT8 ONNX Faint-Whisper acoustic model (SW3 KV-cached or SW2 legacy)."""
 
-    def __init__(self, directory: Path = MODELS, threads: int = 4):
-        enc_path = directory / "sw2_faint_whisper_encoder.int8.onnx"
-        dec_path = directory / "sw2_faint_whisper_decoder.int8.onnx"
-        tok_path = directory / "faint_whisper_tokenizer.json"
-        self.available = enc_path.is_file() and dec_path.is_file() and tok_path.is_file()
+    def __init__(
+        self,
+        directory: Path = MODELS,
+        threads: int = 4,
+        model_prefix: str | None = None,
+        model_id: str | None = None,
+    ):
+        self.available = False
+        self.kv_cached = False
+        self.backend_name = "unavailable"
         self.encoder = None
         self.decoder = None
+        self.decoder_init = None
+        self.decoder_step = None
         self.tokenizer: Tokenizer | None = None
-        if not self.available:
+
+        # Silent Whisper 1 is pure camera-only (never loads Whisper acoustic weights).
+        if model_id == "sw1":
             return
+
+        tok_candidates = [
+            directory / "faint_whisper_tokenizer.json",
+            directory / "tokenizer.json",
+        ]
+        tok_path = next((p for p in tok_candidates if p.is_file()), None)
+        if tok_path is None:
+            return
+
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
-        self.encoder = ort.InferenceSession(str(enc_path), sess_options=opts, providers=["CPUExecutionProvider"])
-        self.decoder = ort.InferenceSession(str(dec_path), sess_options=opts, providers=["CPUExecutionProvider"])
-        self.tokenizer = Tokenizer.from_file(str(tok_path))
 
-    def transcribe_detailed(self, audio: np.ndarray, max_tokens: int = 96) -> WhisperResult:
-        """Return structured WhisperResult with content-only confidence and termination telemetry."""
-        if not self.available or self.encoder is None or self.decoder is None or self.tokenizer is None:
-            return WhisperResult("", -10.0, termination="unavailable")
+        # 1. Explicit model_id or model_prefix routing for SW3 KV-cached Whisper ONNX
+        if model_prefix:
+            kv_prefixes: list[str] = [model_prefix]
+        elif model_id == "sw3-pro":
+            kv_prefixes = ["sw3_small_en"]
+        elif model_id == "sw3-flash":
+            kv_prefixes = ["sw3_base_en"]
+        elif model_id == "sw2":
+            kv_prefixes = []
+        else:
+            kv_prefixes = ["sw3_small_en", "sw3_base_en", "sw3_faint_whisper"]
+
+        for pref in kv_prefixes:
+            enc_p = directory / f"{pref}_encoder.int8.onnx"
+            init_p = directory / f"{pref}_decoder_init.int8.onnx"
+            step_p = directory / f"{pref}_decoder_step.int8.onnx"
+            if enc_p.is_file() and init_p.is_file() and step_p.is_file():
+                self.encoder = ort.InferenceSession(str(enc_p), sess_options=opts, providers=["CPUExecutionProvider"])
+                self.decoder_init = ort.InferenceSession(
+                    str(init_p), sess_options=opts, providers=["CPUExecutionProvider"]
+                )
+                self.decoder_step = ort.InferenceSession(
+                    str(step_p), sess_options=opts, providers=["CPUExecutionProvider"]
+                )
+                self.tokenizer = Tokenizer.from_file(str(tok_path))
+                self.kv_cached = True
+                self.backend_name = f"{pref}_kv"
+                self.available = True
+                return
+
+        if model_prefix is not None or model_id in ("sw3-pro", "sw3-flash"):
+            return
+
+        # 2. SW2 legacy full-recompute Whisper ONNX
+        enc_path = directory / "sw2_faint_whisper_encoder.int8.onnx"
+        dec_path = directory / "sw2_faint_whisper_decoder.int8.onnx"
+        if enc_path.is_file() and dec_path.is_file():
+            self.encoder = ort.InferenceSession(str(enc_path), sess_options=opts, providers=["CPUExecutionProvider"])
+            self.decoder = ort.InferenceSession(str(dec_path), sess_options=opts, providers=["CPUExecutionProvider"])
+            self.tokenizer = Tokenizer.from_file(str(tok_path))
+            self.kv_cached = False
+            self.backend_name = "sw2_legacy"
+            self.available = True
+
+    def encode_audio(self, audio: np.ndarray) -> np.ndarray | None:
+        """Run whisper-band DSP + Whisper encoder once, returning [1, 1500, D_a] hidden states."""
+        if not self.available or self.encoder is None:
+            return None
         enhanced = enhance_faint_whisper(audio, SAMPLE_RATE)
         mel = whisper_log_mel(enhanced)
-        enc_out = self.encoder.run(["encoder_hidden_states"], {"input_features": mel})[0]
+        return self.encoder.run(["encoder_hidden_states"], {"input_features": mel})[0]
+
+    def transcribe_from_encoder(self, enc_out: np.ndarray, max_tokens: int = 96) -> WhisperResult:
+        """Decode from precomputed Whisper encoder hidden states (supports SW3 KV-cache & SW2 legacy)."""
+        use_kv = bool(getattr(self, "kv_cached", False))
+        if not self.available or self.tokenizer is None:
+            return WhisperResult("", -10.0, termination="unavailable")
+        if use_kv and (self.decoder_init is None or self.decoder_step is None):
+            return WhisperResult("", -10.0, termination="unavailable")
+        if not use_kv and self.decoder is None:
+            return WhisperResult("", -10.0, termination="unavailable")
 
         ids = [WHISPER_SOT, WHISPER_NO_TIMESTAMPS]
         content_logps: list[float] = []
         unexpected_controls = 0
         termination = "max_tokens"
-        for _ in range(max_tokens):
-            dec_in = np.asarray([ids], dtype=np.int64)
-            logits = self.decoder.run(
-                ["logits"],
-                {"decoder_input_ids": dec_in, "encoder_hidden_states": enc_out},
-            )[0][0]
+
+        sk = sv = ck = cv = None
+        logits = None
+        if use_kv:
+            logits_arr, sk, sv, ck, cv = self.decoder_init.run(
+                None,
+                {
+                    "decoder_input_ids": np.asarray([ids], dtype=np.int64),
+                    "encoder_hidden_states": enc_out,
+                },
+            )
+            logits = logits_arr[0]
+
+        for step_idx in range(max_tokens):
+            if use_kv:
+                if step_idx > 0:
+                    logits_arr, sk, sv = self.decoder_step.run(
+                        None,
+                        {
+                            "token_id": np.asarray([[ids[-1]]], dtype=np.int64),
+                            "position_id": np.asarray([len(ids) - 1], dtype=np.int64),
+                            "past_self_k": sk,
+                            "past_self_v": sv,
+                            "cross_k": ck,
+                            "cross_v": cv,
+                        },
+                    )
+                    logits = logits_arr[0]
+            else:
+                dec_in = np.asarray([ids], dtype=np.int64)
+                logits = self.decoder.run(
+                    ["logits"],
+                    {"decoder_input_ids": dec_in, "encoder_hidden_states": enc_out},
+                )[0][0]
+
             # Stable log-softmax of winning token
             m = float(logits.max())
             lse = m + float(np.log(np.sum(np.exp(np.clip(logits - m, -80.0, 0.0)))))
@@ -620,6 +757,13 @@ class FaintWhisperASR:
             unexpected_controls=unexpected_controls,
             hit_max_tokens=termination == "max_tokens",
         )
+
+    def transcribe_detailed(self, audio: np.ndarray, max_tokens: int = 96) -> WhisperResult:
+        """Return structured WhisperResult with content-only confidence and termination telemetry."""
+        enc_out = self.encode_audio(audio)
+        if enc_out is None:
+            return WhisperResult("", -10.0, termination="unavailable")
+        return self.transcribe_from_encoder(enc_out, max_tokens=max_tokens)
 
     def transcribe(self, audio: np.ndarray, max_tokens: int = 96) -> tuple[str, float]:
         """Return (transcript, mean_logprob) from raw 16 kHz audio via Faint-Whisper DSP + ONNX."""

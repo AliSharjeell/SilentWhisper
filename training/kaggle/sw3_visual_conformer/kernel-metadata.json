@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw3-visual-conformer",
+  "title": "SW3 Visual Conformer",
+  "code_file": "train_sw3_visual.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

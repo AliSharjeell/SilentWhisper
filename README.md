@@ -4,22 +4,22 @@
   <img src="docs/logo.png" alt="Kespora Silent Whisper logo" width="92" />
 </a>
 
-# Kespora Silent Whisper 2
+# Kespora Silent Whisper 3
 
 ### Speak silently. *Type anywhere.*
 
-**Mouth words to your webcam or whisper softly to type in Windows apps. English dictation runs locally on your CPU.**
+**Mouth words to your webcam &amp; dictate without speaking to type in any Windows app. Everything runs 100% locally on your CPU with Silent Whisper 3 Pro &amp; 3 Flash.**
 
 <p>
   <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
-  <a href="https://huggingface.co/alisharjeell/silent-whisper-v2"><b>HuggingFace Models (SW 2)</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v2.0.0)</b></a> &nbsp;·&nbsp;
-  <a href="#silent-whisper-1-vs-silent-whisper-2"><b>SW 1 vs SW 2</b></a> &nbsp;·&nbsp;
-  <a href="#architecture"><b>Architecture</b></a> &nbsp;·&nbsp;
+  <a href="https://huggingface.co/alisharjeell/SilentWhisper3"><b>HuggingFace Models (SW 3)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v3.0.0)</b></a> &nbsp;·&nbsp;
+  <a href="#progress-across-generations"><b>SW 1 → SW 3 Benchmarks</b></a> &nbsp;·&nbsp;
+  <a href="#architecture-evolution"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="#roadmap"><b>Roadmap</b></a>
 </p>
 
-<sub>Current release <b>v2.0.0</b> &nbsp;·&nbsp; Read the plans for <a href="docs/silent-whisper-2.1.md"><b>Silent Whisper 2.1</b></a> and <a href="docs/silent-whisper-3.md"><b>Silent Whisper 3</b></a>.</sub>
+<sub>Choose <b>Silent Whisper 3 Pro</b> (default &amp; recommended) or <b>Silent Whisper 3 Flash</b> (sub-second CPU) during onboarding — or switch between <b>3 Pro, 3 Flash, 2, and 1</b> anytime from the sidebar model menu.</sub>
 
 <br />
 
@@ -27,50 +27,57 @@
   <img src="docs/demo.gif" alt="Kespora Silent Whisper live desktop app UI showing translucent sidebar, floating top notch, real-time lip tracking, and streaming dictation across Light and Dark modes" width="860" />
 </a>
 
-<sub>Live app UI & dictation preview from <a href="https://kespora.co"><b>kespora.co</b></a> — translucent sidebar, floating top notch, live lip & jaw tracking, streaming transcript, and Light / Dark themes.</sub>
+<sub>Live app UI &amp; dictation preview from <a href="https://kespora.co"><b>kespora.co</b></a> — translucent sidebar with in-app model manager, floating top notch, live lip &amp; jaw tracking, streaming transcript, and Light / Dark themes.</sub>
 
 </div>
 
 ---
 
-## Silent Whisper 1 vs Silent Whisper 2
+<a id="progress-across-generations"></a>
+## Progress Across Generations (SW 1 → SW 2 → SW 2.1 → SW 3)
 
-**Silent Whisper 1** used a frozen visual model and ranked possible phrases. **Silent Whisper 2** fine-tunes the visual model, checks whole phrases with a second decoder and adds optional help from a faint whisper.
-
-Word error rate (WER) counts words inserted, deleted or substituted per 100 reference words. Lower is better. These are historical release measurements. A prepared talk and a silent webcam recording are different tasks.
+Word Error Rate (WER) counts words inserted, deleted, or substituted per 100 reference words — **lower is better**. Every SW 2.1, SW 3 Flash, and SW 3 Pro number below was measured locally on the **exact same Windows 11 x64 CPU**, **identical clip manifests**, and **identical text normalization**.
 
 ```mermaid
 xychart-beta
-    title "Word error rate by recording set"
-    x-axis ["TED dev v1", "TED dev v2", "TED test v1", "TED test v2", "Silent v1", "Silent v2"]
-    y-axis "Word error rate (%)" 0 --> 60
-    bar [19.28, 11.23, 29.45, 27.19, 54.49, 44.94]
+    title "Error rate drop across Silent Whisper generations (lower is better)"
+    x-axis ["Faint SW2.1", "Faint 3 Flash", "Faint 3 Pro", "Coding SW2.1", "Coding 3 Pro", "Noisy SW2", "Noisy 3 Pro", "Bystander SW2.1", "Bystander 3 Pro"]
+    y-axis "Word Error Rate (%)" 0 --> 80
+    bar [18.57, 9.28, 4.22, 66.96, 40.18, 41.15, 23.68, 73.28, 31.03]
 ```
 
-| Recording set | Silent Whisper 1 | Silent Whisper 2 | How to read it |
-| --- | ---: | ---: | --- |
-| TED validation, 1,059 clips | 19.28% | 11.23% | Development results on visible, voiced speech |
-| TED test, 561 clips | 29.45% | 27.19% | 176 vs 233 exact transcripts in the respective evaluations |
-| Silent webcam, 80 clips from speaker `p3` | 54.49% | 44.94% | 7 vs 21 exact transcripts from one speaker |
+### Complete Benchmark History (SW 1 → SW 2 → SW 2.1 → SW 3 Flash → SW 3 Pro)
 
-The TED evaluations used different scoring pipelines. The [v1 measurement notes](MEASUREMENTS.md) describe the original evaluation, and the [v2 training script](training/kaggle/sw2_personal_visual_sft/train_personal_visual.py) used a TED test threshold when selecting checkpoints. Treat these as development evidence. They cannot predict your everyday dictation accuracy.
+| Benchmark | SW 1 | SW 2 / SW 2.1 | **SW 3 Flash** *(Fast `<1s`)* | **SW 3 Pro** *(Default)* | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **Unseen Faint-Whisper Boost** *(41 clips · 237w)* | N/A | `18.57%` *(44/237 · 24 exact)* | **`9.28%`** *(22/237 · 32 exact)* | **`4.22%`** *(10/237 · **36/41 exact**)* | **4.4× fewer word errors** than SW 2.1 on strictly unseen prompts |
+| **Unseen Long 2-Line Coding Boost** *(4 clips · 112w)* | N/A | `66.96%` *(75/112)* | `72.32%` *(81/112)* | **`40.18%`** *(45/112)* | Multi-sentence coding-agent prompts, strictly unseen |
+| **Unseen Cross-Speaker `-22 dB / 4 dB SNR`** *(Hebrish)* | N/A | `41.15%` *(SW 2)* / `66.72%` stock | `34.37%` | **`23.68%`** | Unseen speakers in heavy background noise |
+| **Bystander Robustness** *(20 clips · unrelated voice)* | N/A | `73.28%` *(unguarded)* | Guarded (8-class viseme) | **`31.03%`** *(**18/20** blocked)* | Blocks someone else's voice from overriding your lips |
+| **Unseen Silent Speaker `p3`** *(80 clips · 535w · camera only)* | `54.49%` | `46.36%` *(248/535)* | **`46.17%`** *(247/535)* | **`46.17%`** *(247/535)* | Strictly unseen silent webcam speaker, mic completely off |
+| **Unseen Silent Personal** *(28 clips · 165w · camera only)* | — | `38.79%` *(64/165)* | **`38.79%`** *(64/165)* | **`38.79%`** *(64/165)* | Zero regression on pure silent camera-only dictation |
+| **Visual CTC on Unseen `fw41`** *(237w · camera only)* | — | `52.74%` *(125/237)* | **`50.21%`** *(119/237)* | **`50.21%`** *(119/237)* | Stage 1B visual backbone alone, audio stripped |
+| **Long Overlap Cuts** *(9 seen `>160f` clips · 253w · camera only)* | — | `66.80%` CTC / `74.31%` hyb | **`45.45%`** *(115/253 hyb)* | **`45.45%`** *(115/253 hyb)* | Diagnostic on seen long takes; SW 2.1 hybrid regressed here, SW 3 cuts errors sharply |
+| **Long-Clip `50362` Control-Token Bug** *(17 clips)* | N/A | `13 / 17` | **`0 / 17`** | **`0 / 17`** | Eliminated via exact fixed-prefix training/inference parity |
+| **Standalone Silence Hallucinations** *(11 clips)* | `0 / 11` | `5 / 11` | **`0 / 11`** | **`0 / 11`** | Zero phantom sentences while resting silently |
+| **End-to-End Boost CPU Latency (p50)** | — | `~850 ms` | **`763 ms`** *(`1.00s` p95)* | `1,714 ms` *(`1.30s` audio)* | Parallel visual + KV-cached Whisper execution on CPU |
 
-### Additional Silent Whisper 2 results
+### Historical Voiced TED / LRS3 Reference Splits
 
-| Evaluation | Reported result | Scope |
-| --- | ---: | --- |
-| Personal laptop recordings, camera only | 39.30% WER | 69 validation takes, including both silent and whispered articulation with audio excluded |
-| Faint Whisper Boost | 25.74% WER | 21 of 41 whispered validation takes were exact |
-| Noisy whisper audio at −22 dB | 41.15% WER | The original `tiny.en` audio model scored 66.92% in this test |
-| Resting without speaking | 0 false transcripts | 11 short silence clips |
+| Recording set | Silent Whisper 1 | Silent Whisper 2 | Silent Whisper 3 *(Stage 1B Visual)* | Notes |
+| --- | ---: | ---: | ---: | --- |
+| TED / LRS3 Validation *(1,059 clips)* | `19.28%` | `11.23%` | — | Historical v1 vs v2 development milestone ([v1 measurement notes](MEASUREMENTS.md)) |
+| TED / LRS3 Test *(561 clips · 4,207w)* | `29.45%` | `27.19%` *(v2)* / `27.43%` *(v2.1)* | `27.98%` | Voiced broadcast talks — tracked as a non-regression anchor while optimizing for silent/whispered webcam dictation |
 
-Boost first appeared in v2. The personal results above come from an earlier evaluation with different input groups. For a comparison on the **same recordings**, see the [73-take diagnostic replay](docs/silent-whisper-2.1.md#evidence), including a long coding prompt that remained difficult even with Boost.
+> **Honest Engineering Note on Split Scope & Milestone C (Neural AV Fusion):**
+> - Every headline number above (`fw41`, `coding_4`, `Hebrish -22 dB`, `bystander_20`, `p3_80`, `silent_28`) is evaluated on **strictly unseen utterances**. The 9 `>160f` long-overlap clips come from the training set and are reported explicitly as a streaming-overlap diagnostic (on the 4 strictly unseen coding takes, Stage 1B visual-only also improved from `79.46%` → `71.43%`).
+> - We also trained and verified a **11.1 MB INT8 neural Time-Aligned AV Fusion** module (`lipreader/av_fusion.py`) that cut locked 561-clip LRS3 noisy AV (`-22 dB / 4 dB SNR`) from `27.45%` → **`14.55%` WER** with `0.0` camera-only regression. However, local laptop testing exposed partial-dropout (`46.4%` vs `40.9%`) and bystander (`94.0%` vs `31.0%`) regressions, so it is kept opt-in and held back from default shipping in favor of our verified `< 0.2 ms` **8-class viseme-agreement bystander guard**.
 
 ---
 
 ## How It Works
 
-**From lips to text.** Face your webcam and mouth the words you want to type. The floating notch shows a draft while Silent Whisper updates the focused text field. Faint Whisper Boost is on by default. Turn it off before starting a session to use the camera alone.
+**From lips to text.** Face your webcam and mouth English words silently (or whisper softly). The floating top notch shows live drafts while Silent Whisper streams text directly into whatever app you focused. Turn off **Faint Whisper Boost** anytime to run pure camera-only dictation with the microphone completely closed.
 
 <div align="center">
   <a href="https://kespora.co/#how-it-works">
@@ -81,21 +88,74 @@ Boost first appeared in v2. The personal results above come from an earlier eval
 | Step | Action | What Happens |
 | :---: | --- | --- |
 | **01** | **Press `Ctrl + Space`** | Click into any text field (chat, email, docs, coding agent, terminal) and press your global shortcut. The non-focus-stealing notch drops down from the top of your screen. |
-| **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw and Silent Whisper 2 streams live drafts locally on CPU. |
-| **03** | **Watch words appear** | Drafts can change as the model sees more of the phrase. Pause to finish a phrase or press the shortcut again to finish the paragraph. |
+| **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw while Silent Whisper 3 runs visual and KV-cached acoustic decoding in parallel on CPU. |
+| **03** | **Watch words appear** | Live drafts refine as you finish each phrase. Pause naturally or press the shortcut again to finalize your paragraph. |
 
-**Tip for v2.0.0** — For long messages, pause briefly between phrases. During continuous speech the app can fall back to its first-pass prediction when a window fills. The [2.1 plan](docs/silent-whisper-2.1.md#implementation) addresses this behavior.
+### Built-In Model Selector & Storage Manager
+
+- **First-run onboarding choice:** Pick **Silent Whisper 3 Pro** *(Default &amp; Recommended — best accuracy, ~1.07 GB)* or **Silent Whisper 3 Flash** *(Fast `<1s` CPU response, ~821 MB)* right inside the 3-step setup card.
+- **Bottom sidebar model switcher:** Click the active model chip in the bottom-left sidebar anytime to switch between **Silent Whisper 3 Pro**, **Silent Whisper 3 Flash**, **Silent Whisper 2**, and **Silent Whisper 1**.
+- **Incremental downloads &amp; safe deletion:** Switching between **3 Pro** and **3 Flash** only downloads the incremental acoustic model (`~170 MB` or `~447 MB`) because Stage 1B visual weights and SmolLM2-360M are shared. Clicking the trash icon on any installed non-active model safely deletes **only files unique to that model**, preserving shared weights for your active model.
 
 ---
 
-## Download & Install (Windows)
+<a id="architecture-evolution"></a>
+## Architecture Evolution
+
+### How Each Generation Improved
+
+| Generation | Visual Backbone | Faint-Whisper Acoustic Model | Streaming, Fusion &amp; Safety |
+| --- | --- | --- | --- |
+| **Silent Whisper 1** ([HF v1](https://huggingface.co/alisharjeell/SilentWhisper1)) | Frozen Auto-AVSR 12-layer Conformer CTC (`lipread_ctc.int8.onnx`) + SmolLM2-360M candidate ranker | None *(camera-only)* | Fixed-window CTC beam shortlist rescored by SmolLM2-360M |
+| **Silent Whisper 2** ([HF v2](https://huggingface.co/alisharjeell/SilentWhisper2)) | LoRA fine-tuned 12-layer Conformer + 6-layer Attention Decoder (`sw2_encoder_ctc` + `sw2_decoder_attn`) | Fine-tuned `whisper-tiny.en` (39M, non-KV ONNX) with whisper-band DSP (`180 Hz` HP + `1.5–6.5 kHz` fricative shelf) | Lip + jaw endpointing, joint CTC + Attention beam search, utterance-level audio/visual selection |
+| **Silent Whisper 2.1** ([Plan](docs/silent-whisper-2.1.md)) | Same SW 2 INT8 weights *(frozen control baseline)* | Same SW 2 `tiny.en` moved off the capture thread onto a warm worker pool | Unified monotonic 25 Hz `UniformSampler`, continuous windowed-sinc `StreamingResampler`, monotonic CTC overlap alignment, fair raw-CTC scoring, immutable paragraph history &amp; session cancellation |
+| **Silent Whisper 3 Flash** *(Fast `<1s`)* ([HF v3](https://huggingface.co/alisharjeell/SilentWhisper3)) | **Stage 1B Unified Visual Conformer + 6-layer Attention** trained cleanly from base Auto-AVSR with synchronized 2× T4 DDP, **2-phase warmed 41-class ARPAbet Phoneme CTC**, and **same-speaker long-form stitching** (`0.00%` FP32→INT8 drift) | **Fixed-Prefix KV-Cached `whisper-base.en` (74M INT8 ONNX)** (`encoder` + `decoder_init` + `decoder_step`) trained with exact `[50257, 50362]` label-shift parity + silence/fan negative controls | Parallel visual + Whisper CPU threads (`763 ms` p50 / `1.00s` p95), `< 0.2 ms` **8-class viseme-agreement bystander guard**, automatic SW 3 hybrid overlap alignment |
+| **Silent Whisper 3 Pro** *(Default &amp; Recommended)* ([HF v3](https://huggingface.co/alisharjeell/SilentWhisper3)) | Same **Stage 1B Unified Visual Conformer + 6-layer Attention** *(shared with 3 Flash)* | **Fixed-Prefix KV-Cached `whisper-small.en` (244M INT8 ONNX)** (`encoder` + `decoder_init` + `decoder_step`) with exact prefix parity + silence/fan negatives (`0.00%` FP32→INT8 drift) | Same parallel execution, **8-class viseme-agreement bystander guard** (`18/20` unrelated speakers blocked), `0/17` control-token glitches, `0/11` silence hallucinations |
+
+### Silent Whisper 3 Runtime Pipeline
+
+```mermaid
+flowchart TD
+    A["Webcam (Uniform 25 Hz Sampler)"] --> B["MediaPipe Lip & Jaw Tracker"]
+    B --> C["88×88 Mouth Crops + Motion Endpointing"]
+    C --> D["Stage 1B Conformer Encoder + CTC (INT8)"]
+    D --> E["Live Drafts + Monotonic Hybrid Overlap"]
+    D --> F["6-Layer Attention Decoder + SmolLM2-360M"]
+    M["Optional Local Mic (16 kHz Windowed-Sinc)"] --> W["Whisper-Band DSP + KV-Cached SW 3 Pro / Flash (INT8)"]
+    F --> G["8-Class Viseme-Agreement Bystander Guard (<0.2 ms)"]
+    W --> G
+    E --> H["Floating Notch + Focused Windows App"]
+    G --> H
+```
+
+- **Why SW 3 fixed SW 2's biggest bugs:**
+  1. **Zero `50362` long-clip corruption (`13/17 → 0/17`):** SW 2's Whisper fine-tuning let the decoder emit stray `<|notimestamps|>` control tokens on longer utterances. SW 3 trains and exports with strict fixed-prefix `[50257, 50362]` label-shift parity verified at `0.00%` FP32 → INT8 drift.
+  2. **Zero silence hallucinations (`5/11 → 0/11`):** Hard-negative silence and room/fan noise samples during acoustic training plus strict silence gating eliminate phantom phrases when you pause or sit still.
+  3. **True KV-cached ONNX decoding:** Splitting the decoder into `decoder_init` (prefill) + `decoder_step` (cached single-token step) unlocks **6× larger `small.en` (244M)** at interactive CPU latency and **sub-second `base.en` (74M)** at `763 ms` p50 when run in parallel with visual decoding.
+  4. **8-class viseme bystander guard:** Before accepting a microphone whisper transcript, SW 3 compares the acoustic text's predicted mouth shapes (bilabial `P/B/M`, labiodental `F/V`, rounded `W/OO`, spread `EE`, open `AA`, etc.) against the camera's visual CTC hypothesis — rejecting `18/20` bystander interferences in `< 0.2 ms` with zero extra neural weights.
+  5. **Clean Stage 1B visual backbone:** Trained from base Auto-AVSR with a 2-phase warmed 41-class ARPAbet phoneme auxiliary CTC head and same-speaker stitched long clips, allowing SW 3's hybrid decoder to improve long overlap windows instead of regressing.
+
+### Selectable Model Catalog (`lipreader/assets.py`)
+
+Every file's byte length and SHA-256 checksum is pinned in [`lipreader/assets.py`](lipreader/assets.py).
+
+| Model ID | Display Name | Visual Weights | Acoustic Weights | Shared English LM | Total Size |
+| --- | --- | --- | --- | --- | ---: |
+| `sw3-pro` *(default)* | **Silent Whisper 3 Pro** | `sw3_encoder_ctc` + `sw3_decoder_attn` (311 MB) | `sw3_small_en_{encoder,decoder_init,decoder_step}` (469 MB) | `smollm2_360m_int8` (367 MB) | **1.07 GB** *(1,151 MB)* |
+| `sw3-flash` | **Silent Whisper 3 Flash** | `sw3_encoder_ctc` + `sw3_decoder_attn` (311 MB) | `sw3_base_en_{encoder,decoder_init,decoder_step}` (179 MB) | `smollm2_360m_int8` (367 MB) | **821 MB** *(861 MB)* |
+| `sw2` | **Silent Whisper 2** | `sw2_encoder_ctc` + `sw2_decoder_attn` (311 MB) | `sw2_faint_whisper_{encoder,decoder}` (60 MB) | `smollm2_360m_int8` (367 MB) | **708 MB** *(742 MB)* |
+| `sw1` | **Silent Whisper 1** | `lipread_ctc` (203 MB) | None *(camera-only)* | `smollm2_360m_int8` (367 MB) | **544 MB** *(570 MB)* |
+
+---
+
+## Download &amp; Install (Windows)
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`Silent.Whisper_2.0.0_x64-setup.exe`** from [**GitHub Releases (`v2.0.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest).
+1. Download **`Silent.Whisper_3.0.0_x64-setup.exe`** from [**GitHub Releases (`v3.0.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest) (or visit [**kespora.co**](https://kespora.co)).
 2. Run the installer and launch **Silent Whisper** from your Start Menu.
-3. On first launch, click **Install & Download Models** in the 3-step onboarding screen — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls the SHA-256 verified Silent Whisper 2 models (~708 MB) with 6-stream parallel acceleration from [HuggingFace (`alisharjeell/silent-whisper-v2`)](https://huggingface.co/alisharjeell/silent-whisper-v2). Zero manual terminal setup required.
-4. Future updates arrive automatically via the built-in **GitHub Releases auto-updater** (checks every 2 hours + manual **Check for updates** in Settings).
+3. On first launch, choose **Silent Whisper 3 Pro** *(Recommended)* or **Silent Whisper 3 Flash** *(Fast `<1s`)* in the onboarding screen and click **Install** — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls your SHA-256 verified bundle with 6-stream parallel downloads from [HuggingFace (`alisharjeell/SilentWhisper3`)](https://huggingface.co/alisharjeell/SilentWhisper3).
+4. Future app updates arrive automatically via the built-in **GitHub Releases auto-updater** (checks every 2 hours + manual **Check for updates** in Settings).
 
 ### Option 2: Build from Source
 
@@ -115,71 +175,27 @@ Double-click **`Start Webcam to Text.cmd`** (or run `.\scripts\install-shortcut.
 
 ---
 
-## Architecture
-
-The Windows app uses Tauri, Rust and React. A local Python process runs the recognition models with ONNX Runtime and sends drafts and final text to the desktop app.
-
-```mermaid
-flowchart TD
-    A["Webcam sampled at 25 Hz"] --> B["MediaPipe lip and jaw tracking"]
-    B --> C["88 x 88 mouth crops and motion detection"]
-    C --> D["Conformer encoder and CTC"]
-    D --> E["Live draft or overlap fallback"]
-    D --> F["Full phrase with six-layer attention and English scoring"]
-    M["Optional local microphone"] --> W["Whisper audio processing and tiny.en"]
-    F --> AV["Choose a supported transcript"]
-    W --> AV
-    E --> G["Notch and focused text field"]
-    AV --> G
-```
-
-- **Camera.** Lip and jaw movement helps detect when a phrase starts and ends. The fine-tuned visual encoder predicts words from the sequence of mouth crops. A fast decoder called CTC supplies the first pass.
-- **Final pass.** For complete, untrimmed phrases, a six-layer attention decoder compares several possible readings. SmolLM2-360M scores alternatives using recent text. The [streaming code](lipreader/stream.py) uses timestamped first-pass words at overlap boundaries.
-- **Faint Whisper Boost.** A 39M-parameter whisper model processes microphone audio locally. When it has enough evidence, v2 chooses between complete audio and visual transcripts. The [v3 proposal](docs/silent-whisper-3.md#architecture) explores combining evidence within a phrase.
-- **Typing.** The [desktop bridge](lipreader/bridge.py) sends revisions to the notch and, in live mode, to the focused editor. Use test mode to try recognition without typing into another application.
-
-### Model files in v2.0.0
-
-The [asset manifest](lipreader/assets.py) pins the file sizes and SHA-256 checksums. The installer downloads the INT8 models and their tokenizers.
-
-| Component | ONNX files | Role |
-| --- | --- | --- |
-| Visual recognition | `sw2_encoder_ctc.int8.onnx`, `sw2_decoder_attn.int8.onnx` | A 12-layer Conformer and six-layer attention decoder combine visual evidence with CTC prefix scores. |
-| Faint Whisper Boost | `sw2_faint_whisper_encoder.int8.onnx`, `sw2_faint_whisper_decoder.int8.onnx` | A fine-tuned `whisper-tiny.en` processes [filtered 16 kHz audio](lipreader/faint_whisper.py) when Boost is enabled. |
-| English scoring | `smollm2_360m_int8.onnx` | [SmolLM2](lipreader/language.py) scores alternatives in context. The [word ranker](lipreader/ranking.py) also uses a local English lexicon. |
-
----
-
 ## Roadmap
 
-**Silent Whisper 2.0.0 is available for Windows.** The next two releases are in planning. Their performance targets are goals for testing.
-
-| Version | Status | What changes for you |
+| Version | Status | What Changes for You |
 | --- | --- | --- |
-| [Silent Whisper 2](https://github.com/AliSharjeell/SilentWhisper/releases/tag/v2.0.0) | Released | Live drafts, lip and jaw tracking, optional Faint Whisper Boost and custom vocabulary |
-| [Silent Whisper 2.1](docs/silent-whisper-2.1.md) | Planned | Keep dictating through long sentences, reduce repeated or missing words at pauses and keep the webcam responsive while earlier words are checked |
-| [Silent Whisper 3](docs/silent-whisper-3.md) | Proposed | Train for genuine silent mouthing and faint whispers, combine camera and microphone evidence over time and learn from corrections you choose to save |
-| Silent Whisper 4 | Exploring | Hardware acceleration, additional desktop platforms and hands-free editing commands |
-
-### [Silent Whisper 2.1 — Reliable long-form dictation](docs/silent-whisper-2.1.md)
-
-The first priority is the live experience with the models you already have. During uninterrupted speech, v2 can skip its stronger final pass when it splits a long recording into smaller windows. The plan covers synchronized capture, overlap handling, safer text revisions and [tests for continuous dictation](docs/silent-whisper-2.1.md#verification).
-
-### [Silent Whisper 3 — Learning from lips and faint whispers](docs/silent-whisper-3.md)
-
-The next model will be evaluated on unseen speakers, spontaneous paragraphs, noisy rooms and technical vocabulary. The proposed design keeps a complete camera-only path. With Boost enabled, it can use different evidence for different parts of a phrase. The [evaluation plan](docs/silent-whisper-3.md#evaluation) measures mistakes, response time and how long it takes to finish editing a message.
+| [Silent Whisper 1](https://huggingface.co/alisharjeell/SilentWhisper1) | Archived *(in-app)* | Original camera-only Auto-AVSR CTC + SmolLM2-360M shortlist ranker |
+| [Silent Whisper 2](https://github.com/AliSharjeell/SilentWhisper/releases/tag/v2.0.0) | Released *(in-app)* | LoRA visual Conformer + 6-layer attention decoder, lip+jaw endpointing, initial `tiny.en` Faint Whisper Boost |
+| [Silent Whisper 2.1](docs/silent-whisper-2.1.md) | Integrated into SW 3 | Monotonic 25 Hz sampler, anti-aliased audio resampler, off-thread decode worker, monotonic overlap stitching &amp; safe cancellations |
+| [Silent Whisper 3](https://huggingface.co/alisharjeell/SilentWhisper3) | **Current (Pro &amp; Flash)** | Stage 1B phoneme-guided visual backbone, KV-cached `small.en` (4.22% WER) &amp; `base.en` (`763 ms` CPU), 8-class viseme bystander guard, in-app 4-model switcher &amp; storage manager |
+| Silent Whisper 4 | Exploring | GPU/NPU acceleration (DirectML / CoreML), real-world multi-speaker neural AV fusion with partial-drop robustness, macOS &amp; Linux desktop builds, hands-free editing commands |
 
 ---
 
 ## Privacy
 
-- **Local inference.** Once the models are installed, recognition runs offline on your computer. Model downloads and app update checks use the network.
-- **Ordinary dictation.** Camera frames and optional microphone audio are processed in memory. Disable Faint Whisper Boost before starting a session to keep the microphone closed.
-- **Training and calibration.** The [SFT Lab](lipreader/lab.py) saves intentional recordings locally, including mouth crops, landmarks, transcripts and optional audio. Keep those files private. The lab runs separately from normal dictation.
+- **Local inference:** Once models are downloaded, recognition runs completely offline on your computer. Only model downloads and optional GitHub update checks use the network.
+- **Ordinary dictation:** Camera frames and optional faint-whisper audio are processed in memory and never saved or uploaded. Disable **Faint Whisper Boost** before starting a session to keep the microphone completely closed.
+- **Personal calibration:** The local [SFT Lab](lipreader/lab.py) stores intentional calibration recordings privately on your machine and runs separately from normal dictation.
 
 ---
 
-## CLI, Internal SFT Lab & Development
+## CLI, Internal SFT Lab &amp; Development
 
 ```powershell
 # Launch the built-in Internal SFT & Calibration Lab (multi-take webcam + landmarks + WER diagnostics)
@@ -192,9 +208,10 @@ uv run python -m lipreader read clip.mp4
 uv run python -m lipreader stream
 uv run python -m lipreader stream --video clip.mp4
 
-# Run tests and linters
+# Run tests, linters, and builds
 uv run pytest -q
-uv run ruff check .
+uv run ruff check lipreader/ tests/
+npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
@@ -202,11 +219,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Credits
 
-- **Website & Interactive Demo:** [kespora.co](https://kespora.co)
-- **Model Hub:** [alisharjeell/silent-whisper-v2](https://huggingface.co/alisharjeell/silent-whisper-v2) on HuggingFace (v1 archive: [alisharjeell/silent-whisper-v1](https://huggingface.co/alisharjeell/silent-whisper-v1)).
-- **Visual Speech Backbone:** [Auto-AVSR](https://github.com/mpc001/auto_avsr) (Ma et al., research / non-commercial weights), fine-tuned with real silent-webcam corpora (`StormHacks`, `Confusable-100`, `Heard`, and `LRS3`).
-- **Faint Whisper Boost:** Inspired by Hirotaka Hiraki, [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185); fine-tuned from `openai/whisper-tiny.en` on `Hebrish/Whispered-Sentences` and `ylacombe/expresso`.
+- **Website &amp; Interactive Demo:** [kespora.co](https://kespora.co)
+- **Model Hub:** [Silent Whisper 3 (`alisharjeell/SilentWhisper3`)](https://huggingface.co/alisharjeell/SilentWhisper3) · [Silent Whisper 2 (`alisharjeell/SilentWhisper2`)](https://huggingface.co/alisharjeell/SilentWhisper2) · [Silent Whisper 1 (`alisharjeell/SilentWhisper1`)](https://huggingface.co/alisharjeell/SilentWhisper1).
+- **Visual Speech Backbone:** [Auto-AVSR](https://github.com/mpc001/auto_avsr) (Ma et al., research / non-commercial weights), fine-tuned with real silent-webcam corpora (`StormHacks`, `Confusable-100`, `Heard`) and `LRS3` with CMUdict ARPAbet phoneme guidance.
+- **Faint Whisper Boost:** Inspired by Hirotaka Hiraki, [*SilentWhisper* (CHI EA '25)](https://dl.acm.org/doi/10.1145/3706599.3721185); fine-tuned from `openai/whisper-small.en` &amp; `openai/whisper-base.en` on `Hebrish/Whispered-Sentences`, `ylacombe/expresso`, and faint-degraded `openslr/librispeech_asr`.
 - **Face Landmarks:** [MediaPipe Face Mesh](https://github.com/google-ai-edge/mediapipe).
 - **Language Rescoring:** [SmolLM2-360M](https://huggingface.co/onnx-community/SmolLM2-360M-ONNX), [CMUdict](https://github.com/cmusphinx/cmudict), and [Claire Dialogue English 0.1](https://huggingface.co/datasets/OpenLLM-France/Claire-Dialogue-English-0.1).
-- **Desktop & Runtime:** [Tauri](https://tauri.app/), [Glisse](https://github.com/0kzh/glisse), and [ONNX Runtime](https://onnxruntime.ai/).
-- **Demo Video Excerpts:** [Wikitongues — James speaking West Riding Yorkshire English](https://commons.wikimedia.org/wiki/File:James_speaking_West_Riding_Yorkshire_English.webm) (CC0 1.0) & [Wikitongues — Sam speaking English](https://commons.wikimedia.org/wiki/File:WIKITONGUES-_Sam_speaking_English.webm) (CC BY-SA 4.0).
+- **Desktop &amp; Runtime:** [Tauri](https://tauri.app/), [Glisse](https://github.com/0kzh/glisse), and [ONNX Runtime](https://onnxruntime.ai/).
+- **Demo Video Excerpts:** [Wikitongues — James speaking West Riding Yorkshire English](https://commons.wikimedia.org/wiki/File:James_speaking_West_Riding_Yorkshire_English.webm) (CC0 1.0) &amp; [Wikitongues — Sam speaking English](https://commons.wikimedia.org/wiki/File:WIKITONGUES-_Sam_speaking_English.webm) (CC BY-SA 4.0).

@@ -133,8 +133,26 @@ fn toggle(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn install_models(app: AppHandle) -> Result<(), String> {
-    engine::begin_install(app)
+fn install_models(app: AppHandle, model_id: Option<String>) -> Result<(), String> {
+    engine::begin_install(app, model_id)
+}
+
+#[tauri::command]
+fn select_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    if !preferences::valid_model_id(&model_id) {
+        return Err(format!("Unsupported model: {model_id}"));
+    }
+    app.state::<Shared>()
+        .lock()
+        .unwrap()
+        .select_model(&model_id)?;
+    let _ = preferences::set_model_pref(&app, &model_id);
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    app.state::<Shared>().lock().unwrap().delete_model(&model_id)
 }
 
 #[tauri::command]
@@ -197,6 +215,8 @@ fn main() {
             snapshot,
             preferences::save,
             install_models,
+            select_model,
+            delete_model,
             list_devices,
             updater::update_status,
             updater::check_for_updates,

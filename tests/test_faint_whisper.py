@@ -13,6 +13,7 @@ from lipreader.faint_whisper import (
     enhance_faint_whisper,
     has_repetition_loop,
     score_candidate_acoustics,
+    viseme_agreement,
     whisper_log_mel,
 )
 from lipreader.stream import Window
@@ -211,3 +212,90 @@ def test_whisper_transcribe_detailed_computes_content_only_confidence():
     assert res.content_tokens == 2
     assert res.confidence > -0.05  # Control token low prob did not pollute content confidence
     assert not res.hit_max_tokens
+
+
+def test_whisper_kv_cached_decode_advances_positions_and_cache():
+    asr = object.__new__(FaintWhisperASR)
+    asr.available = True
+    asr.kv_cached = True
+    asr.decoder = None
+
+    class FakeEnc:
+        def run(self, _out, _inp):
+            return [np.zeros((1, 1500, 512), dtype=np.float32)]
+
+    seen_positions: list[int] = []
+    seen_tokens: list[int] = []
+
+    class FakeInit:
+        def run(self, _out, inp):
+            assert inp["decoder_input_ids"].tolist() == [[50257, WHISPER_NO_TIMESTAMPS]]
+            logits = np.full((1, 51864), -20.0, dtype=np.float32)
+            logits[0, 120] = 0.0
+            sk = np.zeros((6, 1, 8, 2, 64), dtype=np.float32)
+            sv = np.zeros((6, 1, 8, 2, 64), dtype=np.float32)
+            ck = np.zeros((6, 1, 8, 1500, 64), dtype=np.float32)
+            cv = np.zeros((6, 1, 8, 1500, 64), dtype=np.float32)
+            return [logits, sk, sv, ck, cv]
+
+    step_outputs = [121, 122, WHISPER_EOT]
+
+    class FakeStep:
+        def __init__(self):
+            self.idx = 0
+
+        def run(self, _out, inp):
+            tok_in = int(inp["token_id"][0, 0])
+            pos_in = int(inp["position_id"][0])
+            seen_tokens.append(tok_in)
+            seen_positions.append(pos_in)
+            assert inp["past_self_k"].shape[3] == pos_in
+            nxt_tok = step_outputs[self.idx]
+            self.idx += 1
+            logits = np.full((1, 51864), -20.0, dtype=np.float32)
+            logits[0, nxt_tok] = 0.0
+            sk = np.zeros((6, 1, 8, pos_in + 1, 64), dtype=np.float32)
+            sv = np.zeros((6, 1, 8, pos_in + 1, 64), dtype=np.float32)
+            return [logits, sk, sv]
+
+    class FakeTok:
+        def decode(self, ids, skip_special_tokens=True):
+            assert ids == [120, 121, 122]
+            return "fix the build"
+
+    asr.encoder = FakeEnc()
+    asr.decoder_init = FakeInit()
+    asr.decoder_step = FakeStep()
+    asr.tokenizer = FakeTok()
+
+    res = asr.transcribe_detailed(np.zeros(SAMPLE_RATE, dtype=np.float32))
+    assert res.text == "fix the build"
+    assert res.termination == "eot"
+    assert res.unexpected_controls == 0
+    assert res.content_tokens == 3
+    assert seen_tokens == [120, 121, 122]
+    assert seen_positions == [2, 3, 4]
+
+
+def test_viseme_agreement_blocks_unrelated_bystander_and_allows_homophene_rescue():
+    # Homophene pair shares almost identical lip shapes -> allowed
+    assert viseme_agreement("please open the limit", "please open the email") > 0.75
+    # Unrelated bystander sentence contradicts visible lip shapes -> blocked
+    assert viseme_agreement("please open the email", "where did i put my car keys") < 0.40
+
+    crops = np.zeros((20, 88, 88), dtype=np.uint8)
+    r_vis = _FakeReader("please open the email", -2.2)
+    # High-confidence unrelated bystander audio MUST be blocked, preserving visible speaker!
+    pred_bys = Window(
+        crops, final=True, audio_hints=(("where did i put my car keys", -0.10),)
+    ).recognize(r_vis)
+    assert pred_bys.ranked == "please open the email"
+    assert pred_bys.branch == "bystander_blocked"
+
+    # High-confidence homophene audio rescue still succeeds cleanly
+    r_uncertain = _FakeReader("please open the limit", -4.8)
+    pred_ok = Window(
+        crops, final=True, audio_hints=(("please open the email", -0.25),)
+    ).recognize(r_uncertain)
+    assert pred_ok.ranked == "please open the email"
+    assert pred_ok.branch == "boost_audio"

@@ -161,6 +161,14 @@ def test_overlap_window_uses_hybrid_alignment_and_preserves_very_very():
     assert p_ctc.branch == "ctc_final"
     assert p_ctc.ranked == "hello very"
 
+    # SW3 visual reader automatically enables hybrid overlap alignment by default!
+    class SW3OverlapReader(OverlapReader):
+        model_version = "sw3"
+
+    p_sw3 = Window(crops, True, start=0, stop=136).recognize(SW3OverlapReader())
+    assert p_sw3.branch == "hybrid_overlap"
+    assert p_sw3.ranked == "hello very"
+
     # Opt-in hybrid overlap path owns [0, 136): should emit "hello very" via monotonic alignment.
     p1 = Window(crops, True, start=0, stop=136, use_hybrid_overlap=True).recognize(OverlapReader())
     assert p1.branch == "hybrid_overlap"

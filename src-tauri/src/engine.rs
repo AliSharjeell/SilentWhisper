@@ -12,8 +12,26 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const HF_REPO: &str = "alisharjeell/silent-whisper-v2";
-const MODEL_BYTES: u64 = 742_271_906;
+const HF_REPO: &str = "alisharjeell/SilentWhisper3";
+const MODEL_BYTES_PRO: u64 = 1_150_658_157;
+const MODEL_BYTES_FLASH: u64 = 860_795_894;
+
+fn model_display_name(id: &str) -> &'static str {
+    match id {
+        "sw3-pro" => "Silent Whisper 3 Pro",
+        "sw3-flash" => "Silent Whisper 3 Flash",
+        "sw2" => "Silent Whisper 2",
+        "sw1" => "Silent Whisper 1",
+        _ => "Silent Whisper 3 Pro",
+    }
+}
+
+fn estimated_model_bytes(id: &str) -> u64 {
+    match id {
+        "sw3-flash" => MODEL_BYTES_FLASH,
+        _ => MODEL_BYTES_PRO,
+    }
+}
 
 #[derive(Clone)]
 struct RuntimePaths {
@@ -48,6 +66,10 @@ pub struct Engine {
     failure: Option<String>,
     cameras: Vec<Value>,
     microphones: Vec<Value>,
+    model_id: String,
+    model_name: String,
+    models: Vec<Value>,
+    model_download: Option<Value>,
 }
 
 pub type Shared = Mutex<Engine>;
@@ -155,7 +177,12 @@ fn install_uv(data_dir: &Path) -> Result<PathBuf, String> {
     })
 }
 
-fn sync_python(app: &AppHandle, uv_exe: &Path, paths: &RuntimePaths) -> Result<(), String> {
+fn sync_python(
+    app: &AppHandle,
+    uv_exe: &Path,
+    paths: &RuntimePaths,
+    est_bytes: u64,
+) -> Result<(), String> {
     let _ = fs::create_dir_all(&paths.data_dir);
     let mut child = Command::new(uv_exe)
         .args([
@@ -205,7 +232,7 @@ fn sync_python(app: &AppHandle, uv_exe: &Path, paths: &RuntimePaths) -> Result<(
                     "stage": "python",
                     "file": label,
                     "done": 0,
-                    "total": MODEL_BYTES,
+                    "total": est_bytes,
                     "pct": pct,
                     "speedBps": 0
                 }),
@@ -225,6 +252,16 @@ fn sync_python(app: &AppHandle, uv_exe: &Path, paths: &RuntimePaths) -> Result<(
 
 impl Engine {
     pub fn info(&self) -> Value {
+        let mid = if self.model_id.is_empty() {
+            "sw3-pro"
+        } else {
+            self.model_id.as_str()
+        };
+        let mname = if self.model_name.is_empty() {
+            model_display_name(mid)
+        } else {
+            self.model_name.as_str()
+        };
         json!({
             "ready": self.ready,
             "loaded": self.loaded,
@@ -246,7 +283,10 @@ impl Engine {
             "mode": self.mode,
             "stopping": self.stopping,
             "failure": self.failure,
-            "modelName": "Silent Whisper 2"
+            "modelId": mid,
+            "modelName": mname,
+            "models": self.models,
+            "modelDownload": self.model_download
         })
     }
 
@@ -273,11 +313,31 @@ impl Engine {
         writeln!(pipe, "{msg}").map_err(|e| e.to_string())
     }
 
-    pub fn install_models(&mut self) -> Result<(), String> {
+    pub fn install_models(&mut self, model_id: &str) -> Result<(), String> {
         self.downloading = true;
         self.stage = "models".into();
         self.onboarding_error = None;
-        self.write(json!({"action":"install_models"}))
+        self.model_id = model_id.to_owned();
+        self.model_name = model_display_name(model_id).to_owned();
+        self.write(json!({
+            "action": "install_models",
+            "modelId": model_id,
+            "context": "onboarding"
+        }))
+    }
+
+    pub fn select_model(&mut self, model_id: &str) -> Result<(), String> {
+        if !self.mode.is_empty() {
+            return Err("Stop dictation before switching models.".into());
+        }
+        self.write(json!({"action": "select_model", "modelId": model_id}))
+    }
+
+    pub fn delete_model(&mut self, model_id: &str) -> Result<(), String> {
+        if !self.mode.is_empty() {
+            return Err("Stop dictation before deleting models.".into());
+        }
+        self.write(json!({"action": "delete_model", "modelId": model_id}))
     }
 
     pub fn start(
@@ -371,16 +431,34 @@ fn receive(app: &AppHandle, event: Value) {
                     engine.microphones = mics.clone();
                 }
             }
+            Some("models") => {
+                if let Some(arr) = event["models"].as_array() {
+                    engine.models = arr.clone();
+                }
+                if let Some(active) = event["activeModel"].as_str() {
+                    engine.model_id = active.to_owned();
+                    engine.model_name = model_display_name(active).to_owned();
+                }
+            }
+            Some("model_download") => {
+                engine.model_download = Some(event.clone());
+            }
+            Some("model_download_done" | "model_download_error") => {
+                engine.model_download = None;
+            }
             Some("onboarding") => {
                 engine.onboarding = true;
                 engine.needs_python = event["needsPython"].as_bool().unwrap_or(false);
                 engine.needs_uv = event["needsUv"].as_bool().unwrap_or(false);
                 engine.downloading = false;
                 engine.stage = "idle".into();
-                engine.download_total = event["missingBytes"].as_u64().unwrap_or(MODEL_BYTES);
+                engine.download_total = event["missingBytes"].as_u64().unwrap_or(MODEL_BYTES_PRO);
                 engine.download_speed = 0;
                 engine.download_eta = None;
                 engine.onboarding_error = None;
+                if let Some(arr) = event["models"].as_array() {
+                    engine.models = arr.clone();
+                }
             }
             Some("download") => {
                 engine.onboarding = true;
@@ -423,6 +501,14 @@ fn receive(app: &AppHandle, event: Value) {
                 engine.loaded = event["loaded"].as_bool().unwrap_or(true);
                 engine.loading = false;
                 engine.replay = event["replay"].as_bool().unwrap_or(false);
+                engine.model_download = None;
+                if let Some(mid) = event["modelId"].as_str() {
+                    engine.model_id = mid.to_owned();
+                    engine.model_name = event["modelName"]
+                        .as_str()
+                        .unwrap_or_else(|| model_display_name(mid))
+                        .to_owned();
+                }
             }
             Some("loading") => {
                 engine.loading = true;
@@ -477,14 +563,28 @@ fn receive(app: &AppHandle, event: Value) {
     }
 }
 
-fn spawn_bridge(app: &AppHandle, paths: &RuntimePaths, auto_install: bool) -> Result<(), String> {
+fn spawn_bridge(
+    app: &AppHandle,
+    paths: &RuntimePaths,
+    auto_install_model: Option<&str>,
+) -> Result<(), String> {
     let local_dir = paths.data_dir.join(".local");
     let _ = fs::create_dir_all(&local_dir);
     let log = fs::File::create(local_dir.join("engine.log")).map_err(|e| e.to_string())?;
+    let selected_model = auto_install_model
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            app.state::<Mutex<crate::Settings>>()
+                .lock()
+                .unwrap()
+                .model
+                .clone()
+        });
     let mut cmd = Command::new(paths.venv_dir.join("Scripts/python.exe"));
     cmd.args(["-u", "-m", "lipreader.bridge"])
         .current_dir(&paths.code_dir)
         .env("SILENT_WHISPER_MODELS_DIR", &paths.models_dir)
+        .env("SILENT_WHISPER_MODEL", &selected_model)
         .env("PYTHONPATH", &paths.code_dir)
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
@@ -493,9 +593,10 @@ fn spawn_bridge(app: &AppHandle, paths: &RuntimePaths, auto_install: bool) -> Re
     let mut child = cmd
         .spawn()
         .map_err(|_| "Python runtime missing. Click Set up & Download to install.".to_string())?;
-    if auto_install {
+    if let Some(mid) = auto_install_model {
         if let Some(pipe) = child.stdin.as_mut() {
-            let _ = writeln!(pipe, "{{\"action\":\"install_models\"}}");
+            let msg = json!({"action": "install_models", "modelId": mid, "context": "onboarding"});
+            let _ = writeln!(pipe, "{msg}");
         }
     }
     let reader = BufReader::new(child.stdout.take().unwrap());
@@ -508,7 +609,20 @@ fn spawn_bridge(app: &AppHandle, paths: &RuntimePaths, auto_install: bool) -> Re
     Err("Decoder stopped. Check engine.log and restart the app.".into())
 }
 
-pub fn begin_install(app: AppHandle) -> Result<(), String> {
+pub fn begin_install(app: AppHandle, model_id: Option<String>) -> Result<(), String> {
+    let chosen = match model_id {
+        Some(ref id) if crate::preferences::valid_model_id(id) => {
+            let _ = crate::preferences::set_model_pref(&app, id);
+            id.clone()
+        }
+        _ => app
+            .state::<Mutex<crate::Settings>>()
+            .lock()
+            .unwrap()
+            .model
+            .clone(),
+    };
+    let est_bytes = estimated_model_bytes(&chosen);
     let paths = locate(&app)?;
     let python = paths.venv_dir.join("Scripts/python.exe");
     if python.is_file() {
@@ -516,11 +630,12 @@ pub fn begin_install(app: AppHandle) -> Result<(), String> {
             let shared = app.state::<Shared>();
             let mut engine = shared.lock().unwrap();
             if engine.child.is_some() {
-                return engine.install_models();
+                return engine.install_models(&chosen);
             }
         }
+        let chosen_spawn = chosen.clone();
         thread::spawn(move || {
-            if let Err(message) = spawn_bridge(&app, &paths, true) {
+            if let Err(message) = spawn_bridge(&app, &paths, Some(&chosen_spawn)) {
                 receive(&app, json!({"type":"offline","message":message}));
             }
         });
@@ -539,7 +654,7 @@ pub fn begin_install(app: AppHandle) -> Result<(), String> {
                         "stage": "uv",
                         "file": "Installing uv runtime manager…",
                         "done": 0,
-                        "total": MODEL_BYTES,
+                        "total": est_bytes,
                         "pct": 12,
                         "speedBps": 0
                     }),
@@ -564,12 +679,12 @@ pub fn begin_install(app: AppHandle) -> Result<(), String> {
                 "stage": "python",
                 "file": "Setting up local Python 3.12 & AI runtime…",
                 "done": 0,
-                "total": MODEL_BYTES,
+                "total": est_bytes,
                 "pct": 18,
                 "speedBps": 0
             }),
         );
-        if let Err(message) = sync_python(&app, &uv_exe, &paths) {
+        if let Err(message) = sync_python(&app, &uv_exe, &paths, est_bytes) {
             receive(
                 &app,
                 json!({"type": "onboarding_error", "message": message}),
@@ -584,12 +699,12 @@ pub fn begin_install(app: AppHandle) -> Result<(), String> {
                 "stage": "models",
                 "file": "Connecting to HuggingFace…",
                 "done": 0,
-                "total": MODEL_BYTES,
+                "total": est_bytes,
                 "pct": 0,
                 "speedBps": 0
             }),
         );
-        if let Err(message) = spawn_bridge(&app, &paths, true) {
+        if let Err(message) = spawn_bridge(&app, &paths, Some(&chosen)) {
             receive(&app, json!({"type":"offline","message":message}));
         }
     });
@@ -607,13 +722,13 @@ pub fn launch(app: AppHandle) {
                         "type": "onboarding",
                         "needsPython": true,
                         "needsUv": needs_uv,
-                        "missingBytes": MODEL_BYTES,
+                        "missingBytes": MODEL_BYTES_PRO,
                         "repo": HF_REPO
                     }),
                 );
                 return;
             }
-            if let Err(message) = spawn_bridge(&app, &paths, false) {
+            if let Err(message) = spawn_bridge(&app, &paths, None) {
                 receive(&app, json!({"type":"offline","message":message}));
             }
         }

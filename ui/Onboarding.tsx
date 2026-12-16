@@ -1,7 +1,8 @@
 import { Button } from "glisse"
-import { Check, Circle, CircleAlert, Download, LoaderCircle, ShieldCheck, Zap } from "lucide-react"
+import { Check, Circle, CircleAlert, Download, LoaderCircle, ShieldCheck, Sparkles, Zap } from "lucide-react"
+import { useState } from "react"
 import logoUrl from "../docs/logo.png"
-import type { Session } from "./engine"
+import { DEFAULT_MODELS, formatBytes, type ModelId, type Session } from "./engine"
 
 function mb(bytes: number) {
   return (bytes / (1024 * 1024)).toFixed(0)
@@ -22,9 +23,40 @@ function etaLabel(sec: number | null) {
 
 type StepState = "done" | "active" | "pending"
 
+const ONBOARDING_TIERS: {
+  id: Extract<ModelId, "sw3-pro" | "sw3-flash">
+  title: string
+  badge: string
+  meta: string
+  detail: string
+}[] = [
+  {
+    id: "sw3-pro",
+    title: "Silent Whisper 3 Pro",
+    badge: "Recommended",
+    meta: "4.2% Whisper WER · Best for coding",
+    detail: "Highest accuracy · ~1.07 GB",
+  },
+  {
+    id: "sw3-flash",
+    title: "Silent Whisper 3 Flash",
+    badge: "Fast <1s",
+    meta: "9.3% Whisper WER · 763 ms CPU",
+    detail: "Lighter & faster · ~821 MB",
+  },
+]
+
 export function Onboarding({ session: s }: { session: Session }) {
   const e = s.engine
-  const total = e.downloadTotal || 742_271_906
+  const [chosenModel, setChosenModel] = useState<"sw3-pro" | "sw3-flash">(
+    e.modelId === "sw3-flash" ? "sw3-flash" : "sw3-pro",
+  )
+
+  const catalog = e.models.length > 0 ? e.models : DEFAULT_MODELS
+  const activeTier = ONBOARDING_TIERS.find(t => t.id === chosenModel) || ONBOARDING_TIERS[0]
+  const chosenMeta = catalog.find(m => m.id === chosenModel) || DEFAULT_MODELS[0]
+  const expectedBytes = chosenMeta.missingBytes || chosenMeta.totalBytes
+  const total = e.downloading && e.downloadTotal > 0 ? e.downloadTotal : expectedBytes
   const pct = Math.min(100, Math.max(0, e.downloadPct || 0))
   const stage = e.stage || "idle"
 
@@ -71,7 +103,7 @@ export function Onboarding({ session: s }: { session: Session }) {
       state: step2,
     },
     {
-      title: `3. Silent Whisper 2 models (~${mb(total)} MB)`,
+      title: `3. ${activeTier.title} (~${formatBytes(total)})`,
       detail:
         step3 === "done"
           ? "Verified · starting AI engine…"
@@ -88,12 +120,41 @@ export function Onboarding({ session: s }: { session: Session }) {
   return (
     <div className="onboarding">
       <div className="onboarding-card">
-        <img className="onboarding-logo" src={logoUrl} alt="Silent Whisper" width={64} height={64} />
-        <h2>Set up Silent Whisper</h2>
+        <img className="onboarding-logo" src={logoUrl} alt="Silent Whisper" width={56} height={56} />
+        <h2>Set up Silent Whisper 3</h2>
         <p className="onboarding-sub">
-          Everything installs automatically — no Python or terminal setup needed. Runs 100% locally
-          on your CPU with zero cloud calls.
+          Everything installs automatically — runs 100% locally on your CPU with zero cloud calls.
+          Switch models anytime from the sidebar.
         </p>
+
+        <div className="onboarding-models" role="radiogroup" aria-label="Choose Silent Whisper 3 model">
+          {ONBOARDING_TIERS.map(tier => {
+            const selected = chosenModel === tier.id
+            const entry = catalog.find(m => m.id === tier.id)
+            const sizeBytes = entry ? (entry.missingBytes || entry.totalBytes) : 0
+            return (
+              <button
+                key={tier.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={e.downloading}
+                className={"onboarding-tier" + (selected ? " selected" : "")}
+                onClick={() => setChosenModel(tier.id)}
+              >
+                <div className="onboarding-tier-head">
+                  <strong>{tier.id === "sw3-pro" ? "3 Pro" : "3 Flash"}</strong>
+                  <span className={"model-badge" + (tier.id === "sw3-pro" ? " accent" : "")}>
+                    {tier.id === "sw3-pro" ? <Sparkles size={11} /> : <Zap size={11} />}
+                    {tier.badge}
+                  </span>
+                </div>
+                <span className="onboarding-tier-meta">{tier.meta}</span>
+                <small>{sizeBytes > 0 ? `~${formatBytes(sizeBytes)} download` : tier.detail}</small>
+              </button>
+            )
+          })}
+        </div>
 
         <ol className="onboarding-steps">
           {steps.map(step => (
@@ -142,14 +203,14 @@ export function Onboarding({ session: s }: { session: Session }) {
             </div>
           </div>
         ) : (
-          <Button icon={<Download size={16} />} onClick={() => s.installModels()}>
-            {e.onboardingError ? "Retry setup" : "Install & Download Models"}
+          <Button icon={<Download size={16} />} onClick={() => s.installModels(chosenModel)}>
+            {e.onboardingError ? "Retry setup" : `Install ${activeTier.title}`}
           </Button>
         )}
 
         <div className="onboarding-meta">
           <span>
-            <ShieldCheck size={14} /> SHA-256 verified · {e.repo || "alisharjeell/silent-whisper-v2"}
+            <ShieldCheck size={14} /> SHA-256 verified · {e.repo || "alisharjeell/SilentWhisper3"}
           </span>
         </div>
 

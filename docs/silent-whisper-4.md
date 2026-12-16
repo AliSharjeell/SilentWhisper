@@ -2,9 +2,11 @@
 
 **Research plan and v3 audit · 16 December 2026 · English · Windows laptop webcam**
 
-**Decision. Spend the next training budget on the lip reader.** On the 80-clip webcam set, v3 got 18 sentences exactly right. Even if it could always pick the best sentence it already proposed, it would get only 25 right. For 55 clips the correct sentence was missing altogether. A better language model can help choose among alternatives, but we need to give it better alternatives first.
+**Spend the next training budget on the lip reader.** On the 80-clip webcam set, v3 got 18 sentences exactly right. Even if it could always pick the best sentence it already proposed, it would get only 25 right. For 55 clips the correct sentence was missing altogether. A better language model can help choose among alternatives, but we need to give it better alternatives first.
 
-The product goal is to finish a message, email or coding request as quickly and accurately by mouthing it as someone else could by dictating aloud. The first milestone is much closer to home. Can a new user mouth a *new* sentence, on an ordinary laptop, with noticeably fewer corrections than v3?
+The product goal is to finish a message, email or coding request as quickly and accurately by mouthing it as by dictating aloud. Start by testing whether a new user can mouth a new sentence on an ordinary laptop with noticeably fewer corrections than v3.
+
+**Next run.** Fix the speaker grouping bug, reserve fresh prompts and record 60 different silent sentences for local calibration. Compare the existing model, vocabulary alone and a small visual adapter on another day. Keep camera capture at 25 Hz. A wider search cost time and yielded no extra perfect sentences in either replay.
 
 [Results](#what-changed-in-v3) · [Data sources](#where-to-get-the-video) · [Recording plan](#build-a-real-silent-benchmark) · [Experiments](#what-to-build-first) · [Release criteria](#how-we-decide-whether-v4-wins)
 
@@ -255,6 +257,6 @@ For perspective, the [FLARE preprint](https://arxiv.org/abs/2610.19559) reports 
 
 ### First three deliverables
 
-1. **Evaluation first.** Add split and stitching checks, freeze a reproducible replay manifest, and collect the first three personal sessions. Keep test references inaccessible to training. Capture baseline numbers before fitting any adapter.
+1. **Evaluation first.** Add split and stitching checks, freeze a reproducible replay manifest, and collect the first three personal sessions. Keep test references inaccessible to training. Capture development baseline numbers before fitting any adapter.
 2. **One useful training run.** Compare the corrected v3 recipe with and without new silent data on the same development panel. In parallel, estimate accepted hours and label quality for the CANDOR, AMI and creator pilots. Stop expanding any source that does not help new silent speakers.
 3. **A decision from the evidence.** Publish one row per experiment with source hours, unique speakers and prompts, raw and best-list WER, selected and delivered WER, exact turns, critical errors, p95 latency and correction time. Promote the smallest passing configuration. Keep the existing model selectable until the new one wins on delivered text.

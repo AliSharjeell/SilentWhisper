@@ -172,3 +172,51 @@ Assign subject IDs only within the permitted study. Use group splits for people,
 
 - **Stitching can mix speakers.** The [webcam importer](../training/harvest_silent_hf.py#L139-L148) creates IDs like `storm_p1_…`. The [trainer groups on the first underscore](../training/kaggle/sw3_visual_stage1b/train_sw3_visual_stage1b.py#L637-L643), which gives both p1 and p2 the key `storm`. This also misses the intended p1/p2 sampling branch. The [stitcher](../training/kaggle/sw3_visual_stage1b/train_sw3_visual_stage1b.py#L758-L791) can then join different people. Use explicit `speaker_id + session_id + camera_id + mode`. Skip stitching if any key is unavailable. Test that two speakers sharing an ID prefix cannot be joined. Prefer continuous recordings over synthetic transitions.
 - **The existing holdouts shape training decisions.** Move checkpoint selection to a designated development panel. Split the training program from a sealed scoring job with a different manifest. Record the actual number of usable clips per source after filters, including optional downloads. Fail a comparison if a requested source silently falls out. Reproduce v3 with and without stitching on the new development set before changing the encoder.
+
+## What to build first
+
+### Architecture to test
+
+```text
+Webcam frames and capture timestamps, mic closed
+  → stabilize the face and measure crop quality
+  → mouth video encoder ──────────────┐
+    optional lower-face motion path ─┴→ temporal visual encoder
+                                        ├─ streaming CTC draft → provisional text
+                                        ├─ visual speech units → alternative word paths
+                                        └─ attention final pass with full phrase context
+  → merge candidates with timings, estimate uncertainty and score word risk
+  → apply permitted vocabulary, protect critical spans, write one final revision
+```
+
+Keep the existing 25 Hz timeline and native camera capture. Start with the [88 × 88 grayscale input](../lipreader/model.py) and the shipped visual network as the control. Any larger crop must be extracted from original frames. Preserve the camera-only path as an independent graph with no microphone initialization, audio tensors or dependency on installing a speech recognizer. Keep Flash and Pro Boost available as separate choices.
+
+### Experiments in order
+
+Each row changes one thing. Use the same speaker splits, equal updates, matched hardware and at least three seeds for finalists. Report median and range across seeds. Stop an expensive branch if it cannot beat the preceding control on new silent development speakers.
+
+| Run | Change | What would justify continuing |
+| --- | --- | --- |
+| 0. Reproducible control | Pin v3 hashes and scorer. Replay fixed crops, then raw video through the tracker, then the full app with [replay](../lipreader/replay.py). Pin the same time boundaries when isolating tracking. | Reproduce the legacy figures. Quantify how much WER comes from bad crops, missing frames, early endpoints, overlap or field delivery before attributing it to the network. |
+| 1. Same network, better data | Refit the current setup with corrected grouping and new silent recordings. At equal visual seconds compare silent-only, silent plus calls, and silent plus creator footage. Also run an additive trial holding silent exposure fixed. | Lower raw and best-list WER on unseen silent speakers. Drop any source that only improves muted broadcast video. |
+| 2. Capture and motion | Compare existing crop, native 112 × 112 mouth crop, then a second low-resolution lower-face view. Test motion relative to nose and eyes and whether a quality score should gate the second view. | Gains on side angles and subtle movement survive unseen cameras. Run a static-frame and face-outside-mouth control to catch reliance on identity or background. |
+| 3. Silent adaptation | Train on matched voiced and mouthed phrases. Add an alignment loss on visual speech units. Compare to identical examples without that loss. | The silent gap shrinks without more false text during rest. Report independently for people without paired audio. |
+| 4. Stronger visual teacher | Compare the current Conformer with a larger self-supervised video encoder, then distill only if it wins. Keep the same decoder and crop first. | The teacher lowers the best-list error enough to justify compression. A bigger language model alone cannot do this on a fixed list. |
+| 5. Selection and personalization | Evaluate a learned selector, then an optional local adapter and a user vocabulary separately. | Fewer errors on new wording, higher exact-turn rate, no new critical substitutions and lower correction time. |
+
+### Training recipe for the winning branch
+
+- **Control.** The [Stage 1B code](../training/kaggle/sw3_visual_stage1b/train_sw3_visual_stage1b.py) already uses rank-24 LoRA, an auxiliary phoneme head and a 0.25 CTC / 0.65 attention / 0.10 phoneme objective. Retain this as the starting point. Compare adapters with unfreezing the last encoder blocks at equal data exposure. Keep [CTC feasibility checks](../training/sw3_contracts.py) after speed augmentation and account for adjacent repeated targets.
+- **Transfer from available speech.** Use synchronized voiced data to learn visual features. A speech teacher can supply timing and soft targets for those voiced recordings during training. Train a video-only student to predict the targets on masked spans. For actual silent footage use verified text and a visual teacher. Never generate acoustic labels from silence. [FLARE](https://arxiv.org/abs/2610.19559) motivates the face-plus-mouth and cross-modal distillation tests.
+- **Align across speaking modes.** For each matched phrase, align the two takes monotonically by token or visible speech unit. The silent version can take longer. Ignore uncertain boundaries. Compare the baseline loss with an added, separately normalized alignment term, testing weights 0, 0.05 and 0.1 on development only. Train with different phrases from the same person as negatives to discourage speaker shortcuts. Keep an unpaired silent control.
+- **Represent ambiguity.** A viseme groups sounds with a similar visible mouth shape. Compare phoneme supervision, viseme supervision and both. Keep uncertainty across alternatives such as /p/, /b/ and /m/. Test a phoneme-to-word decoder against the direct word path with the same language budget. [VALLR](https://arxiv.org/abs/2503.21408) and [VisG AV-HuBERT](https://arxiv.org/abs/2604.00982) motivate these ablations. Neither establishes performance on our silent webcam task.
+- **Personalize locally.** Compare no calibration, vocabulary only, a small per-user visual adapter only and both. Test the 10/30/60-take curve on future sessions. Train only on explicit corrections, limit updates, retain a rollback copy and allow deletion. Never train on an accepted suggestion by default. [Speaker-adaptive lip reading](https://arxiv.org/abs/2208.04498) motivates measuring adaptation with the base frozen.
+- **Deploy within the laptop budget.** Use an offline teacher only for training. Keep the total active student below the original preference of roughly one billion parameters. Record working memory, cold load, sustained CPU use and thermal slowdown. Compare FP32 and INT8 with identical decoding and verify that the export loses at most 0.5 WER points. Only pursue GPU or NPU acceleration after measuring the CPU bottleneck.
+
+### How to spend extra inference time
+
+1. Keep the fast CTC draft and [time ownership across overlapping windows](../lipreader/stream.py). Make draft text revisable. Keep a safe boundary so a late result cannot overwrite a new field or another user's edit.
+2. Build a union of raw CTC, the attention beam and a diverse token or phoneme path. Retain time spans and native scores. On a development set, compare the first candidate, current fixed language bonus and a small calibrated ranker. Feed it visual likelihood, competing-word margins, duration, motion quality, context and vocabulary match.
+3. Score expected word edits over supported alternatives instead of always taking the most fluent sentence. Permit user-approved terms as soft evidence. Measure regressions with irrelevant and conflicting terms. Do not let a language model silently invent an identifier, amount, recipient or negation.
+4. Test three finalization budgets on the same trace, with zero, 300 or 800 ms of extra work. Trigger the wider search only for low-confidence spans. Reuse encoder features. Keep a faster fallback and abandon stale jobs. If uncertainty remains, offer a small choice in the notch and count that interaction as correction time.
+5. Compare oracle and selected WER every time. If both stay high, work on data and visual features. If only the selected rate stays high, work on ranking. If both improve offline but typed text does not, isolate tracking, segmentation and editor delivery before another training run.

@@ -108,3 +108,52 @@ Keep the overlap. It gives the decoder context for words crossing a boundary. Re
 - [ ] Test mode never writes to the active editor. It should show decoder choice, microphone availability and timing on demand, with no content in normal application logs.
 
 **Exit test** — Replay the same revisions into a test field and the notch. The final buffer must be identical. A focus change during a slow final pass must produce zero writes to the new field.
+
+## Verification
+
+### Test matrix
+
+| Layer | Cases to add | Evidence to retain |
+| --- | --- | --- |
+| [Sampling and streaming](../tests/test_stream.py) | 159, 160, 161, 271, 272 and 273 active frames, repeated cuts, stop with no pause, irregular clocks | Absolute ranges, branch chosen, tokens emitted once |
+| [Motion and tracking](../tests/test_sw2_streaming.py) | Subtle jaw motion, head turn, lost face, fast pause, changing light | Time to onset, false starts, resets |
+| [Lab](../tests/test_lab.py) and [Boost](../tests/test_faint_whisper.py) | Aligned marker, drift, fan, distant conversation, muted mic, disabled Boost | Alignment error, microphone open count, false insertions |
+| [Decoder](../tests/test_attention.py) and [paragraph](../tests/test_dictation.py) | Empty CTC, real repeated words, missing timing, final after stop | Alignment fallback count, committed prefix unchanged |
+| [Runtime](../tests/test_runtime.py) and [editor](../tests/test_target.py) | Slow worker, queue pressure, focus switch, mid-field correction, restart, test mode | No writes outside the intended range or session |
+| Windows application | Plain text, browser input, rich text, code editor, multiple quick shortcut cycles | Draft parity, correct completion, visible recovery on unsupported targets |
+
+Run the existing checks from the repository root. The new replay harness and matrix above are planned work.
+
+```powershell
+uv run pytest -q tests/test_stream.py tests/test_sw2_streaming.py tests/test_lab.py tests/test_faint_whisper.py
+uv run pytest -q tests/test_attention.py tests/test_dictation.py tests/test_runtime.py tests/test_target.py
+uv run pytest -q
+uv run ruff check .
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+The interactive Windows edit test is opt-in. Run it on a disposable desktop with `WCT_EDIT_TEST=1`. Record skipped tests separately from passes.
+
+### Common scorecard
+
+Use this scorecard for 2.1 and 3. For each run, report the speaker count, distinct prompts, takes, reference words, model and hardware. Separate true mouthing, whispered video with audio disabled, whisper audio alone and Boost. Break out short turns, continuous 10–60 second turns and coding tasks.
+
+| Measure | Definition |
+| --- | --- |
+| Word error rate (WER) | Sum insertions, deletions and substitutions across turns. Divide by total reference words. Use [one normalization function](../lipreader/english.py) for all versions. Keep exact identifier, number and negation tests separate. |
+| Silent negatives | Count false insertions per minute of rest, typing or background speech. Empty references have no WER denominator. |
+| Draft stability | Count previously displayed words replaced or removed per 100 final words. Track time to first nonempty draft and gaps during active, changing speech. |
+| Completion latency | From stop shortcut to last acknowledged write. For automatic pauses also measure from annotated speech end, including endpoint detection. Report median and p95 separately for cold and warm starts. |
+| Sustained load | Report queue depth, oldest job age, dropped drafts, lost finals, peak memory and processing time per second of input. Include a continuous ten-minute run. |
+| Editing effort | Measure manual corrections per 100 accepted words, time through the final correction and exact technical terms. |
+
+## Release decision
+
+These are proposed acceptance criteria. Establish a v2.0.0 baseline on the same laptop and recordings before tuning them. Freeze the thresholds before opening the release set.
+
+- [ ] **Integrity.** Zero duplicate or dropped tokens in deterministic boundary fixtures, zero lost finals under supported load and zero writes after a target or session change.
+- [ ] **Privacy.** Zero microphone opens with Boost disabled. Ordinary dictation saves no raw media. Intentional lab exports remain separate.
+- [ ] **Quality.** Improve long-turn WER over v2.0.0 on matched live replay. Allow at most one absolute percentage point of regression in each short-turn mode. Require zero false insertions on the fixed silence and bystander fixtures. Report sample size and uncertainty. Hold an inconclusive selector change back.
+- [ ] **Responsiveness.** Target a warm Balanced p95 stop-to-final time of 1.5 seconds or less on the reference CPU, with no growing final queue during sustained dictation. Report optional slower modes separately.
+- [ ] **Rollout.** Compare baseline and candidate offline, then in test mode, then in a disposable editor. Keep the previous decoder path selectable during evaluation. Revert a failing selector or scheduling change independently. Disable automated writing on any unresolved target-safety failure.
+- [ ] **Handoff.** Publish the measured changes, limitations, configuration and aggregate scorecard. Pass a versioned replay manifest, timing schema, streaming tests and the best verified 2.1 configuration to [Silent Whisper 3](silent-whisper-3.md). Keep private fixtures out of Git.

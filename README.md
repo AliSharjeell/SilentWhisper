@@ -35,46 +35,36 @@
 
 ## Silent Whisper 1 vs Silent Whisper 2
 
-**Silent Whisper 1** (`v1.0.1`) was our first launch — it read lips using a frozen visual encoder and a word ranker. It worked great on loud studio TED talks, but struggled when you actually mouthed quietly at a real laptop webcam.
+**Silent Whisper 1** used a frozen visual model and ranked possible phrases. **Silent Whisper 2** fine-tunes the visual model, checks whole phrases with a second decoder and adds optional help from a faint whisper.
 
-**Silent Whisper 2** (`v2.0.0`) is a massive engine upgrade trained on real silent laptop-webcam videos, faint laptop-mic whispers, and multi-line coding prompts. Here is how much fewer mistakes it makes (**lower % = fewer wrong words**):
+Word error rate (WER) counts words inserted, deleted or substituted per 100 reference words. Lower is better. These are historical release measurements. A prepared talk and a silent webcam recording are different tasks.
 
 ```mermaid
 xychart-beta
-    title "Word Error Rate: Silent Whisper 1 vs Silent Whisper 2 (Lower is Better)"
-    x-axis ["TED Unseen Dev", "TED Held-Out (561)", "Real Silent Webcam (p3)", "Laptop Unseen (Silent)", "Laptop Unseen (Faint Boost)"]
-    y-axis "Word Error Rate (%)" 0 --> 70
-    bar [19.28, 29.45, 54.49, 60.0, 60.0]
-    bar [11.23, 27.19, 44.94, 39.30, 25.74]
+    title "Word error rate by recording set"
+    x-axis ["TED dev v1", "TED dev v2", "TED test v1", "TED test v2", "Silent v1", "Silent v2"]
+    y-axis "Word error rate (%)" 0 --> 60
+    bar [19.28, 11.23, 29.45, 27.19, 54.49, 44.94]
 ```
 
-> **Reading the chart:** The **first bar** in each pair is **Silent Whisper 1** (`v1.0.1`). The **second bar** is **Silent Whisper 2** (`v2.0.0`). On real laptop-webcam silent dictation, Silent Whisper 2 cuts errors from **~60% → 39.3% with zero mic**, and all the way down to **25.7% (over half of brand-new sentences 100% word-for-word exact!)** with **Faint Whisper Boost** on.
-
-| Benchmark (100% Unseen Data) | Silent Whisper 1 (`v1.0.1`) | **Silent Whisper 2 (`v2.0.0`)** | Plain-English Result |
+| Recording set | Silent Whisper 1 | Silent Whisper 2 | How to read it |
 | --- | ---: | ---: | --- |
-| **TED Unseen Validation** *(1,059 clips)* | `19.28%` WER | **`11.23%` WER** | **42% fewer word mistakes** |
-| **TED Held-Out Test** *(561 clips)* | `29.45%` (`176` exact) | **`27.19%` (`233` exact)** | **+57 more perfect sentences** |
-| **Unseen Real Silent Webcam Speaker `p3`** *(80 zero-voice clips)* | `54.49%` (`7/80` exact) | **`44.94%` (`21/80` exact)** | **3× more perfect silent sentences** |
-| **Laptop Webcam Unseen Sentences** *(Pure Silent, zero mic)* | `~60%+` WER | **`39.30%` WER** | **20+ points better with camera alone** |
-| **Laptop Webcam Unseen Sentences** *(Faint Whisper Boost)* | *(not in SW 1)* | **`25.74%` WER (`51.2%` exact)** | **Over half of brand-new sentences 100% exact** |
-| **Ultra-Faint Noisy Whisper** *(`-22 dB`, laptop fan noise)* | `66.92%` *(stock tiny.en)* | **`41.15%` WER** | **25.8 points cleaner in noisy rooms** |
-| **Resting / Not Speaking** *(11 silence clips)* | Could hallucinate filler | **`0 / 11` hallucinations** | **Stays completely quiet when you don't talk** |
+| TED validation, 1,059 clips | 19.28% | 11.23% | Development results on visible, voiced speech |
+| TED test, 561 clips | 29.45% | 27.19% | 176 vs 233 exact transcripts in the respective evaluations |
+| Silent webcam, 80 clips from speaker `p3` | 54.49% | 44.94% | 7 vs 21 exact transcripts from one speaker |
 
-### What Actually Changed Under the Hood? *(Explained Simply)*
+The TED evaluations used different scoring pipelines. The [v1 measurement notes](MEASUREMENTS.md) describe the original evaluation, and the [v2 training script](training/kaggle/sw2_personal_visual_sft/train_personal_visual.py) used a TED test threshold when selecting checkpoints. Treat these as development evidence. They cannot predict your everyday dictation accuracy.
 
-1. **A Real Sentence Brain (`Hybrid CTC + 6-Layer Attention`):**
-   - *Silent Whisper 1* guessed letters frame-by-frame (`CTC` only) and stitched them together afterward — like reading one letter at a time through a keyhole.
-   - *Silent Whisper 2* adds a **6-layer Transformer Attention decoder** that looks at the *entire* clip at once while staying anchored to the frames (`Watanabe CTC Prefix Scoring`), plus **CTC-capped length normalization** so it neither hallucinates extra words on short greetings (`"hello"`) nor cuts off early on long 2-line prompts.
-2. **Jaw + Lip Tracking (Not Just Lips):**
-   - Your jaw drops *before* your lips even finish opening. Silent Whisper 2 tracks **4 jaw landmarks** alongside your lips plus low-light contrast normalization, so it catches fast 200+ WPM speech earlier and finishes cleanly on short pauses.
-3. **Faint Whisper Boost (`39M Faint-Whisper-Tiny`, ON by default, 1-Click Toggle):**
-   - Words like **pat / bat / mat** or **cat / hat** look identical on camera. If you breathe even a barely-audible whisper, a tiny local 39M model (trained on real laptop-mic whispers with a 180 Hz fan-noise filter and 1.5–6.5 kHz breath booster) fuses with your lip reading via **SmolLM2-360M**. Want 100% zero-mic privacy? Flip **Faint Whisper Boost** off in one click right in the sidebar.
-4. **Trained on Real Silent Laptop Webcams (Not Just TED Talks):**
-   - We fine-tuned Silent Whisper 2 on Kaggle 2× T4 GPUs with frozen BatchNorms and clean per-channel INT8 quantization across real silent laptop webcams (`StormHacks`, `Confusable-100`, `Heard`), multi-take laptop calibration clips, and long coding-agent prompts — while anchoring on LRS3 so general English got *better* too (`27.19%` WER).
-5. **Silence Gate & Repetition Breaker:**
-   - When you're resting, blinking, or smiling without speaking, a CTC silence gate blocks autoregressive filler hallucinations (`0 / 11` false triggers), and a Whisper loop breaker stops repeated-word glitches mid-decode.
-6. **Real OS Camera & Mic Pickers + Built-In GitHub Auto-Updater:**
-   - Settings now lists only the real cameras and microphones Windows actually detects (with Default pre-selected), the sidebar shows **`Silent Whisper 2`**, and the app automatically checks GitHub Releases every 2 hours with a 1-click **Update & Restart** popup (plus a manual **Check for updates** button).
+### Additional Silent Whisper 2 results
+
+| Evaluation | Reported result | Scope |
+| --- | ---: | --- |
+| Personal laptop recordings, camera only | 39.30% WER | 69 validation takes, including both silent and whispered articulation with audio excluded |
+| Faint Whisper Boost | 25.74% WER | 21 of 41 whispered validation takes were exact |
+| Noisy whisper audio at −22 dB | 41.15% WER | The original `tiny.en` audio model scored 66.92% in this test |
+| Resting without speaking | 0 false transcripts | 11 short silence clips |
+
+Boost first appeared in v2. The personal results above come from an earlier evaluation with different input groups. For a comparison on the **same recordings**, see the [73-take diagnostic replay](docs/silent-whisper-2.1.md#evidence), including a long coding prompt that remained difficult even with Boost.
 
 ---
 

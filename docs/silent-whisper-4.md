@@ -220,3 +220,41 @@ Each row changes one thing. Use the same speaker splits, equal updates, matched 
 3. Score expected word edits over supported alternatives instead of always taking the most fluent sentence. Permit user-approved terms as soft evidence. Measure regressions with irrelevant and conflicting terms. Do not let a language model silently invent an identifier, amount, recipient or negation.
 4. Test three finalization budgets on the same trace, with zero, 300 or 800 ms of extra work. Trigger the wider search only for low-confidence spans. Reuse encoder features. Keep a faster fallback and abandon stale jobs. If uncertainty remains, offer a small choice in the notch and count that interaction as correction time.
 5. Compare oracle and selected WER every time. If both stay high, work on data and visual features. If only the selected rate stays high, work on ranking. If both improve offline but typed text does not, isolate tracking, segmentation and editor delivery before another training run.
+
+## How we decide whether v4 wins
+
+### Set the bar before looking at the test
+
+These are proposed engineering thresholds, not measured v4 results. Freeze the test, benchmark scripts, vocabulary, device configuration and decision rules before the final run. Use the same recordings for both Silent Whisper models. Report pooled WER and the mean of individual speaker WERs, plus exact-turn rate, substitutions, deletions, insertions and critical mistakes. Keep short chat, long coding, names, numbers, low light, side angles and spontaneous tasks separate.
+
+| Decision | Proposed pass condition |
+| --- | --- |
+| Continue a model experiment | On new development speakers, reduce mean camera-only WER by at least 3 percentage points versus the matched control, or improve exact-turn rate by at least 5 points without worse WER. Verify at equal time budget. |
+| Claim a useful v4 improvement | On the locked general-use panel, the upper end of the paired 95% interval for mean speaker WER difference (v4 minus v3) is below −5 percentage points. Exact-turn rate improves and long-turn WER does not regress. |
+| Pursue daily-driver quality | Aim for under 20% speaker-average WER without enrollment and under 10% after calibration on new turns. Treat these as stretch targets. Report how many users meet them and how long corrections take. |
+| Ship streaming | During sustained input, p95 time between changing draft updates at most 500 ms. Warm p95 hotkey-stop to last correct editor write at most 1.5 s on the reference laptop. Report cold starts, dropped frames, peak memory and a 20-minute run. |
+| Protect meaning and privacy | Zero new failures on a fixed suite of negations, names, numbers, branches, wrong-field writes, duplicate commits and aborted sessions. Zero microphone opens or audio reads in camera-only mode, even if a mic is present. Test with audio devices disabled too. |
+| Preserve Boost | Run the existing whisper, bystander, dropout and overlap checks separately. Retain the v3 visual path for Boost until the new combination passes. Never average these results into the camera-only headline. |
+
+Use a paired bootstrap with at least 10,000 speaker resamples, keeping each person's sessions together. Calculate the primary difference on per-speaker WER, with the same speakers in each resample. For repeated scripts, also report one equally weighted result per prompt family. Use pilot variance to set the number of test speakers before enrollment. If uncertainty spans the target, report an inconclusive result. Count empty outputs as deletions, include retries, record false activations per idle minute and score the final text in the app as well as the model output.
+
+### Beat Wispr Flow on a task people care about
+
+[Wispr Flow takes microphone input](https://docs.wisprflow.ai/articles/8884408990). A fair test lets Flow hear normal speech in a private room while v4 uses only the webcam. That evaluates the **user experience** of two different input methods. A separate visual-only benchmark evaluates the scientific claim.
+
+1. Give every participant matched but different messages, short emails and coding-agent requests with known facts. Rotate tasks and tool order across v3, v4, Flow and keyboard. Provide equal practice and comparable custom vocabulary. Record the app version, editing settings and hardware. Repeat v4 with enrollment as a separate condition and include setup time in the first-use report.
+2. Start the clock when the task appears. Stop after the participant checks and accepts the delivered text. Include hotkeys, waiting, re-dictation, cursor repair and keyboard edits. Fix a timeout in advance, keep timed-out turns in the score and mark failures. Use fictional data. In a library-style no-speech condition compare v4 against typing and v3 only.
+3. For verbatim tasks report initial WER before manual fixes and correct reference words per minute including correction time. For natural prompts, blinded reviewers score preservation of required facts, intent and exclusions. Do not penalize valid paraphrases or reward extra filler. Report failed tasks and serious meaning changes even if the user accepted them.
+4. **Proposed win rule.** On a predefined task group, require the upper 95% paired confidence bound on the v4-to-Flow time ratio to be below 0.90, the lower bound on the completion-rate difference above −2 percentage points, and no increase in observed critical errors. Resample by participant. If it wins only on short chat, claim only short chat. No head-to-head trial has been run.
+
+### What would support a state-of-the-art claim?
+
+Compare v4 with v3 and the strongest reproducible visual-only baselines available at test time. Use the same genuinely mouthed English benchmark, archive versions, identical normalization and declared training-data and latency rules. Include an unconstrained offline comparison and a separate laptop comparison. Give each baseline its documented preprocessing, report any overlap or unavailable checkpoints and separate personalized from zero-enrollment runs.
+
+For perspective, the [FLARE preprint](https://arxiv.org/abs/2610.19559) reports 13.2% WER on LRS3 and 34.3% on WildVSR. Those scores come from different video distributions. Neither establishes an expected error rate for silently mouthed webcam speech. Keep voiced benchmarks for transfer checks. If there is no independent, comparable silent leaderboard, publish the protocol and describe only the models actually compared. A win over Flow on editing time would be a separate result.
+
+### First three deliverables
+
+1. **Evaluation first.** Add split and stitching checks, freeze a reproducible replay manifest, and collect the first three personal sessions. Keep test references inaccessible to training. Capture baseline numbers before fitting any adapter.
+2. **One useful training run.** Compare the corrected v3 recipe with and without new silent data on the same development panel. In parallel, estimate accepted hours and label quality for the CANDOR, AMI and creator pilots. Stop expanding any source that does not help new silent speakers.
+3. **A decision from the evidence.** Publish one row per experiment with source hours, unique speakers and prompts, raw and best-list WER, selected and delivered WER, exact turns, critical errors, p95 latency and correction time. Promote the smallest passing configuration. Keep the existing model selectable until the new one wins on delivered text.

@@ -50,12 +50,12 @@ xychart-beta
 
 | Benchmark | SW 1 | SW 2 / SW 2.1 | **SW 3 Flash** *(Fast `<1s`)* | **SW 3 Pro** *(Default)* | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| **Unseen Faint-Whisper Boost** *(41 clips · 237w)* | N/A | `18.57%` *(44/237 · 24 exact)* | **`9.28%`** *(22/237 · 32 exact)* | **`4.22%`** *(10/237 · **36/41 exact**)* | **4.4× fewer word errors** than SW 2.1 on strictly unseen prompts |
-| **Unseen Long 2-Line Coding Boost** *(4 clips · 112w)* | N/A | `66.96%` *(75/112)* | `72.32%` *(81/112)* | **`40.18%`** *(45/112)* | Multi-sentence coding-agent prompts, strictly unseen |
+| **Faint-Whisper Boost** *(41 clips · 237w)* | N/A | `18.57%` *(44/237 · 24 exact)* | **`9.28%`** *(22/237 · 32 exact)* | **`4.22%`** *(10/237 · **36/41 exact**)* | **77% fewer word errors** for Pro than SW 2.1 on 10 prompts from one speaker |
+| **Long 2-Line Coding Boost** *(4 clips · 112w)* | N/A | `66.96%` *(75/112)* | `72.32%` *(81/112)* | **`40.18%`** *(45/112)* | Four takes of one coding-agent prompt |
 | **Unseen Cross-Speaker `-22 dB / 4 dB SNR`** *(Hebrish)* | N/A | `41.15%` *(SW 2)* / `66.72%` stock | `34.37%` | **`23.68%`** | Unseen speakers in heavy background noise |
 | **Bystander Robustness** *(20 clips · unrelated voice)* | N/A | `73.28%` *(unguarded)* | Guarded (8-class viseme) | **`31.03%`** *(**18/20** blocked)* | Blocks someone else's voice from overriding your lips |
-| **Unseen Silent Speaker `p3`** *(80 clips · 535w · camera only)* | `54.49%` | `46.36%` *(248/535)* | **`46.17%`** *(247/535)* | **`46.17%`** *(247/535)* | Strictly unseen silent webcam speaker, mic completely off |
-| **Unseen Silent Personal** *(28 clips · 165w · camera only)* | — | `38.79%` *(64/165)* | **`38.79%`** *(64/165)* | **`38.79%`** *(64/165)* | Zero regression on pure silent camera-only dictation |
+| **Silent webcam speaker `p3`** *(80 clips · 535w · camera only)* | `54.49%` | `46.36%` *(248/535)* | **`46.17%`** *(247/535)* | **`46.17%`** *(247/535)* | One speaker, 21 exact clips in SW 2.1 and 18 in SW 3 |
+| **Personal silent dictation** *(28 clips · 165w · camera only)* | — | `38.79%` *(64/165)* | **`38.79%`** *(64/165)* | **`38.79%`** *(64/165)* | Five prompts, 13 exact clips in SW 2.1 and 12 in SW 3 |
 | **Visual CTC on Unseen `fw41`** *(237w · camera only)* | — | `52.74%` *(125/237)* | **`50.21%`** *(119/237)* | **`50.21%`** *(119/237)* | Stage 1B visual backbone alone, audio stripped |
 | **Long Overlap Cuts** *(9 seen `>160f` clips · 253w · camera only)* | — | `66.80%` CTC / `74.31%` hyb | **`45.45%`** *(115/253 hyb)* | **`45.45%`** *(115/253 hyb)* | Diagnostic on seen long takes; SW 2.1 hybrid regressed here, SW 3 cuts errors sharply |
 | **Long-Clip `50362` Control-Token Bug** *(17 clips)* | N/A | `13 / 17` | **`0 / 17`** | **`0 / 17`** | Eliminated via exact fixed-prefix training/inference parity |
@@ -69,8 +69,9 @@ xychart-beta
 | TED / LRS3 Validation *(1,059 clips)* | `19.28%` | `11.23%` | — | Historical v1 vs v2 development milestone ([v1 measurement notes](MEASUREMENTS.md)) |
 | TED / LRS3 Test *(561 clips · 4,207w)* | `29.45%` | `27.19%` *(v2)* / `27.43%` *(v2.1)* | `27.98%` | Voiced broadcast talks — tracked as a non-regression anchor while optimizing for silent/whispered webcam dictation |
 
-> **Honest Engineering Note on Split Scope & Milestone C (Neural AV Fusion):**
-> - Every headline number above (`fw41`, `coding_4`, `Hebrish -22 dB`, `bystander_20`, `p3_80`, `silent_28`) is evaluated on **strictly unseen utterances**. The 9 `>160f` long-overlap clips come from the training set and are reported explicitly as a streaming-overlap diagnostic (on the 4 strictly unseen coding takes, Stage 1B visual-only also improved from `79.46%` → `71.43%`).
+> **How to read these results**
+> - Stage 1B used p3, personal silent and coding results to choose a checkpoint, with LRS3 test WER as a guardrail. Treat these as development results. In the webcam export, 23 of 80 p3 clips share their normalized wording with the training split. See the [camera-only audit and v4 evaluation plan](docs/silent-whisper-4.md#why-we-need-a-fresh-test).
+> - The nine long-overlap clips come from training and measure streaming behavior. Separately, on the four coding takes, Stage 1B visual-only WER went from `79.46%` to `71.43%`.
 > - We also trained and verified a **11.1 MB INT8 neural Time-Aligned AV Fusion** module (`lipreader/av_fusion.py`) that cut locked 561-clip LRS3 noisy AV (`-22 dB / 4 dB SNR`) from `27.45%` → **`14.55%` WER** with `0.0` camera-only regression. However, local laptop testing exposed partial-dropout (`46.4%` vs `40.9%`) and bystander (`94.0%` vs `31.0%`) regressions, so it is kept opt-in and held back from default shipping in favor of our verified `< 0.2 ms` **8-class viseme-agreement bystander guard**.
 
 ---
@@ -183,7 +184,7 @@ Double-click **`Start Webcam to Text.cmd`** (or run `.\scripts\install-shortcut.
 | [Silent Whisper 2](https://github.com/AliSharjeell/SilentWhisper/releases/tag/v2.0.0) | Released *(in-app)* | LoRA visual Conformer + 6-layer attention decoder, lip+jaw endpointing, initial `tiny.en` Faint Whisper Boost |
 | [Silent Whisper 2.1](docs/silent-whisper-2.1.md) | Integrated into SW 3 | Monotonic 25 Hz sampler, anti-aliased audio resampler, off-thread decode worker, monotonic overlap stitching &amp; safe cancellations |
 | [Silent Whisper 3](https://huggingface.co/alisharjeell/SilentWhisper3) | **Current (Pro &amp; Flash)** | Stage 1B phoneme-guided visual backbone, KV-cached `small.en` (4.22% WER) &amp; `base.en` (`763 ms` CPU), 8-class viseme bystander guard, in-app 4-model switcher &amp; storage manager |
-| Silent Whisper 4 | Exploring | GPU/NPU acceleration (DirectML / CoreML), real-world multi-speaker neural AV fusion with partial-drop robustness, macOS &amp; Linux desktop builds, hands-free editing commands |
+| [Silent Whisper 4](docs/silent-whisper-4.md) | Research plan | Improve camera-only dictation on new speakers and prompts, test local calibration and measure correction time against typing and voice dictation. GPU/NPU acceleration, audiovisual fusion, desktop ports and editing commands remain exploratory. |
 
 ---
 

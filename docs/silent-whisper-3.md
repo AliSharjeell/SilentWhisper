@@ -45,9 +45,10 @@ flowchart TD
     AV --> S
     Terms["Local vocabulary and committed text"] --> S
     S --> D["Replaceable draft"]
+    D --> UI["Notch and verified editor target"]
     D --> R["Optional final rescoring and punctuation"]
-    R --> Out["Stable prefix and revised tail"]
-    Out --> UI["Notch and verified editor target"]
+    R --> Out["Accept verified changes in unresolved tail"]
+    Out --> UI
 ```
 
 The camera-only path must work with the audio models absent. With Boost off, skip microphone initialization, audio inference and fusion. With Boost enabled, use lip movement, audio quality and timing agreement to decide which signals to trust. If tracking fails, finish the supported tail and pause. Background speech alone must never start dictation.
@@ -184,8 +185,8 @@ Feed the language scorer only the current dictation’s committed words and expl
 
 ### Optional local adapters
 
-1. The user opts into calibration and chooses which corrected examples to retain. Show exactly what is saved and offer deletion. Ordinary editor activity stays outside the training set.
-2. Compare a dictionary, [existing correction profiles](../lipreader/profile.py), a lightweight prediction head and low-rank adapters (LoRA). Measure how quality changes with increasing **distinct** examples and a separate later session.
+1. The user opts into calibration and chooses which examples to retain. Keep paired input only when the user explicitly records it. Text-only corrections can teach spelling and phrase preferences. Updating a visual or audio adapter requires the matching input and a verified spoken transcript. Exclude edits that rephrase an idea or add unrelated content.
+2. Compare a dictionary, [existing correction profiles](../lipreader/profile.py), a lightweight prediction head and low-rank adapters (LoRA) on the same later session. Test the original base model alongside each. Separate repeated names, previously unseen contexts and ordinary English. Increase the number of distinct examples and record when the gains level off.
 3. Train adapters against a frozen compatible base. Budget training time, memory and battery independently from inference. Keep the standard model available while training and allow cancellation.
 4. Version each adapter with the base model hash, tokenizer and preprocessing version. Evaluate on reserved personal examples and general regression fixtures. Activate only after a clear benefit. Otherwise keep the previous profile.
 5. Offer disable, rollback and deletion. An incompatible update must load the base model safely. Erase opted-in training examples and derived adapters when the user requests deletion.
@@ -194,11 +195,18 @@ One-click adaptation remains experimental until the local training path, data co
 
 ## Evaluation
 
-Use the [common scorecard](silent-whisper-2.1.md#common-scorecard). Publish raw edit and word counts beside every WER. Report the unweighted average across speakers as well as the pooled result so one frequent speaker cannot hide a regression. Estimate 95% confidence intervals by resampling speakers with all of their takes together. Label single-speaker findings as diagnostics.
+Use the [common scorecard](silent-whisper-2.1.md#common-scorecard). Publish raw edit and reference word counts beside every word error rate (WER). Report the unweighted average across speakers as well as the pooled result. Compare identical turns and resample speakers with all of their takes together to estimate paired 95% confidence intervals. Single-speaker results remain diagnostics.
+
+### How to decide whether accuracy improved
+
+1. Freeze the 2.1 baseline, recording manifest, scorer, mode, hardware, timing budget and minimum worthwhile WER reduction before opening the release set. Use between-speaker variation from a separate pilot to size the test. More takes from one person cannot substitute for more speakers.
+2. Measure the difference in WER in percentage points, **candidate minus baseline**. Evaluate genuine camera-only mouthing and Boost separately. Require the upper end of the paired interval to beat the predeclared improvement threshold for each claimed gain. If the result is inconclusive, report that uncertainty and retain the verified path for that mode.
+3. Repeat on the exported Windows build. Check the text actually written after personalization and formatting. Block new critical meaning errors on the fixed negation, identifier, number and bystander tests. Count omissions and retries even when the app chose to abstain.
+4. Compare with 2.1 at equal latency, then measure the benefit of extra time separately. Show short and long turns independently. Never let a large number of easy short clips hide a long-form regression.
 
 ### Proposed product targets
 
-These numbers describe what we want to achieve. They are unverified. Set the minimum improvement required over the frozen 2.1 baseline before evaluating the release candidate.
+These are unverified product goals. Publish the measured gain against 2.1 independently of whether a goal was reached.
 
 | Measure | Target | Where to measure |
 | --- | --- | --- |
@@ -237,7 +245,7 @@ Report long-form coding, quiet rooms, outdoor noise, head angle and previously u
 | D. Windows candidate | Verified bundle, clean install, upgrade, rollback and editor tests | Disable any optional feature that fails independently |
 | E. Release review | Locked evaluation, daily-task study, model card and known limitations | Keep 2.1 as the recommended build if everyday use regresses |
 
-Release only after both primary modes have measured results, the stability and privacy checks pass, and a reviewer can reproduce the comparison with the recorded configuration. Report missed targets openly. Keep hardware-specific acceleration and additional platforms as separate follow-up decisions.
+Require the [accuracy decision](#how-to-decide-whether-accuracy-improved), stability checks and privacy checks to pass for every promoted path. Keep the verified 2.1 path available for any mode that falls short. Publish the shipped model hashes, missed targets and known limitations. Keep hardware-specific acceleration and additional platforms as separate follow-up decisions.
 
 ## Research references
 

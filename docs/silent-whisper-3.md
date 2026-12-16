@@ -126,6 +126,20 @@ The [silent video importer](../training/harvest_silent_hf.py) samples an entire 
 
 ## Training
 
+### Before the first full run
+
+**Whisper inputs.** The [base trainer](../training/kaggle/sw2_faint_whisper_asr/train_faint_whisper.py) and [personal trainer](../training/kaggle/sw2_personal_whisper_sft/train_personal_whisper.py) collate full tokenizer outputs. The local tokenizer already adds a start token. If the model also prepends it when shifting labels, training and [desktop decoding](../lipreader/faint_whisper.py) see different prefixes. Inspect the actual shifted tensors for the pinned training version before concluding this happened.
+
+A frozen-weight probe on the 45 whispered validation clips found a repeated no-timestamps control token as the first generated token on **15 takes**. Prepending one extra start token for diagnosis eliminated that repeat, yet audio-only edits rose from 55 to 57 on short whispers and fell from 81 to 75 on four long takes. The intervention changed multiple predictions in both directions. Keep the shipped prefix as the control. A duplicated start token is unsuitable as a default fix.
+
+- [ ] Save a tiny, non-personal test fixture with the waveform, cleaned text, token IDs, labels, shifted inputs and expected end token. For the English no-timestamps setup, require one start token followed by one no-timestamps token and the first content token in the shifted input. Retain the end token in labels. Mask padding. Follow the [Whisper collation example](https://huggingface.co/blog/fine-tune-whisper) when the tokenizer supplies the start token.
+- [ ] Compare training and desktop audio processing on silence, low-volume speech and real whispers. Check sample rate, filtering, gain, padding, window function, mel features and the first content-token logits. Feed identical prefixes into the training model and float ONNX before testing INT8. Compare generated control tokens, confidence, termination reason, edits and false speech on the same examples.
+- [ ] Run a small matched training comparison if the shift is wrong. Change only label handling. Check that a corrected prefix improves actual word recognition and the downstream Boost decision. Filtering a control token out of displayed text can still leave confidence biased.
+
+**Distributed training.** The [personal visual recipe](../training/kaggle/sw2_personal_visual_sft/train_personal_visual.py) initializes random low-rank matrices and manually averages gradients. Gradient averaging alone does not establish equal initial weights. Broadcast parameters and buffers after injecting adapters or wrap the completed model in distributed data parallel training. Compare trainable parameter hashes on every rank at initialization, after a step and after resuming. Synchronize skipped steps and mixed-precision state. Stop if ranks differ. Verify a single-process reload reproduces the expected outputs before any model export.
+
+**What selects a checkpoint.** The visual trainer’s `hybrid_wer` uses attention search with CTC length limits. The [desktop decoder](../lipreader/attention.py) also scores CTC prefixes during search, then [ranks candidates](../lipreader/stream.py) with different evidence. Use training metrics to shortlist checkpoints only. Select finalists on **development** recordings through the deployed decoder, with identical normalization, language context, beam settings and microphone policy. Never use a test-set ceiling to select weights.
+
 ### Experiment order
 
 Run the smallest experiment that can settle each decision. Keep the scorer, speaker splits, hardware, beam width and context policy fixed unless the experiment changes that variable.
@@ -140,13 +154,25 @@ Run the smallest experiment that can settle each decision. Keep the scorer, spea
 | 5. Language and adaptation | Test vocabulary bias, constrained rescoring, punctuation and personal adapters separately. Evaluate the visual-to-LLM challenger under the same conditions. | Measure exact terms, changed meanings, rejected revisions and manual corrections for each addition. |
 | 6. Export | Compare floating point, mixed precision and INT8 from the chosen checkpoint. Test the actual Windows bundle. | Output parity on fixtures and a measured quality, memory and speed report for the shipped graph. |
 
+### Experiments that can change accuracy
+
+Run these comparisons independently. Match training steps, input hours and random seeds where possible. Keep a frozen baseline for every experiment.
+
+| Question | Controlled experiment | Evidence to inspect |
+| --- | --- | --- |
+| Does voiced pretraining transfer to mouthing? | Compare genuine silent fine-tuning alone with adding a paired representation loss. Match corresponding phonetic or visual speech units across separately aligned takes. Mask unreliable matches. | Unseen silent WER, exact critical terms and errors on subtle movements. Include new speakers saying unfamiliar phrases. |
+| Does the model use the correct face? | Compare matching audio with the same audio delayed, replaced by another speaker, masked or mixed with background conversation. Include a moving face with unrelated audio and a user mouthing silently near a talker. | Background words inserted, missed user words, and differences from the visual baseline. Keep the visual reference when audio is unrelated. |
+| Does context help or invent words? | Decode identical evidence with no context, relevant prior text and deliberately misleading prior text. Add a valid and a confusable dictionary entry. | Count rescued and corrupted names, numbers and negations separately. Check that plausible but unsupported terms do not win. |
+| Why do long prompts fail? | Compare human-marked phrases, automatic boundaries and continuous streaming on the same recording. Test short and long versions of a task with the same key terms. | First and last words, truncation, substitutions, insertions, deletions, exact key terms and the minimum edits among available candidates. |
+| Is extra lookahead worth the wait? | Compare 0, 320 and 640 ms with the same chunk size. Then vary stride at fixed lookahead. | Plot paired word error against time to stable words and p95 stop-to-final delay. Reject extra delay without measurable benefit. |
+
 ### Training rules
 
-- **Losses.** Start with visual CTC and attention losses. Add an acoustic loss only for valid audio, a fused transcript loss for aligned pairs and an optional alignment loss where timing is known. Track each loss independently. Mask padded, missing and unlabeled spans. Record every weight in the run configuration.
-- **Robustness.** Include clean pairs, deliberately missing audio, noisy audio, partial visual occlusion and small timestamp shifts. Use modality dropout to teach fallback. Train explicit no-speech examples so a background speaker cannot provide a transcript for an inactive user. Check failure rates separately for each condition.
-- **Distillation.** A larger teacher can use future context during training. Align its outputs to the student timeline and mask uncertain or misaligned targets. Keep human labels in the objective. Compare with an otherwise identical student trained without teacher predictions. Never require audio at inference for the silent path.
-- **Reproducibility.** Save code revision, dataset manifest hash, initialization, seeds, augmentation mix, loss weights, learning schedule, optimizer state and validation history. Test resume from a checkpoint and completion of a distributed evaluation on a small pilot before scaling up. Report multiple seeds for close decisions.
-- **Selection.** Reject candidates that regress on silence, bystanders or critical terms even when aggregate WER improves. Choose the least expensive model that meets the development criteria. Fit the confidence policy after model selection and freeze it before release testing.
+- **Losses.** Start with visual CTC and attention. Train acoustic recognition on trustworthy audio and its own transcript. Apply fusion and alignment losses only to valid pairs. For unrelated audio, mask its transcript loss against the visible speaker’s words and teach the gate to ignore it. For no visible speech, target an empty output. Track each loss and its valid example count.
+- **Distillation.** Compare an offline visual teacher for genuine silent takes and an audiovisual teacher for synchronized whispers against an otherwise identical student without teacher predictions. Keep human labels primary. Suppress uncertain teacher targets and disagreements on critical words. Never align the audio of a separately voiced take to silent frames by index.
+- **Sampling.** Track hours and gradient contributions by speaker, source and mode. Cap repeated takes from one speaker, mix in ordinary English and test a targeted batch of hard cases against uniform sampling. Keep clean matched pairs present when introducing noise or missing inputs.
+- **Reproducibility.** Save manifest hash, code revision, seeds, augmentation mix, losses, optimizer, scheduler, scaler and evaluation history. Test checkpoint resume and distributed evaluation on a pilot. Repeat close decisions with multiple seeds.
+- **Selection.** Use calibration speakers to set fallback thresholds after choosing the model. Freeze the configuration, including preprocessing and prompts, before the locked evaluation. Reject regressions on silence, bystanders and critical meaning even if pooled WER improves.
 
 ## Personalization
 

@@ -41,12 +41,12 @@ On silent takes, a selector could save **at most 24 edits**. On the long prompt 
 
 Two checks help prioritize the work.
 
-- **Audio eligibility.** Including nonempty audio that failed the `−0.85` confidence cutoff lowered the best possible short-whisper total from 30 to 29 and left the long total at 71. This check still used activity and repetition filters. Relaxing the confidence cutoff alone offers little room here.
+- **Audio eligibility.** Including nonempty audio that failed the `-0.85` confidence cutoff lowered the best possible short-whisper total from 30 to 29 and left the long total at 71. This check still used activity and repetition filters. Relaxing the confidence cutoff alone offers little room here.
 - **Search width.** Across 45 whispers, widening the visual beam from 4 to 8 took 12.61 vs 24.19 seconds in total for hybrid search alone on an i7-12700H. Boost produced 120 edits over 349 words at both widths. Encoder, audio, language scoring, queue and editor time are excluded.
 
 ## Implementation
 
-Work in the order below. Each stage should produce a runnable test and a small, independently reversible change.
+Start with the replay harness. Then run the capture and overlap work alongside the short-turn scoring experiments. Keep every change independently reversible. Rerun the same fixtures after each change so a capture improvement cannot mask a new ranking error.
 
 ### 1. Establish a live baseline
 
@@ -160,6 +160,7 @@ In [Window.recognize](../lipreader/stream.py), a raw CTC transcript missing from
 | [Motion and tracking](../tests/test_sw2_streaming.py) | Subtle jaw motion, head turn, lost face, fast pause, changing light | Time to onset, false starts, resets |
 | [Lab](../tests/test_lab.py) and [Boost](../tests/test_faint_whisper.py) | Aligned marker, drift, fan, distant conversation, muted mic, disabled Boost | Alignment error, microphone open count, false insertions |
 | [Decoder](../tests/test_attention.py) and [paragraph](../tests/test_dictation.py) | Empty CTC, real repeated words, missing timing, final after stop | Alignment fallback count, committed prefix unchanged |
+| [Personal corrections](../tests/test_profile.py) and [terms](../tests/test_terms.py) | Correct a name near a later negation, preserve repeated digits, match a term across a cut | Before/after word edits, exact protected spans, zero edits outside the intended span |
 | [Runtime](../tests/test_runtime.py) and [editor](../tests/test_target.py) | Slow worker, queue pressure, focus switch, mid-field correction, restart, test mode | No writes outside the intended range or session |
 | Windows application | Plain text, browser input, rich text, code editor, multiple quick shortcut cycles | Draft parity, correct completion, visible recovery on unsupported targets |
 
@@ -182,7 +183,7 @@ Use this scorecard for 2.1 and 3. For each run, report the speaker count, distin
 | Measure | Definition |
 | --- | --- |
 | Word error rate (WER) | Align the complete delivered turn to the reference with [one normalization function](../lipreader/english.py) for all versions. Divide total substitutions, deletions and insertions by total reference words. Count empty predictions on speech as deletions. Report the three edit types separately. |
-| Candidate selection | For each take, subtract the minimum edit count across eligible whole candidates from the chosen edit count. Sum the gaps and divide by total reference words. Also report exact-candidate coverage, selected exact matches and revisions that made a take worse. |
+| Candidate selection | Before personalization, verify the chosen text belongs to the recorded candidate list. For each take, subtract the fewest edits on that list from the chosen edit count. Sum the gaps and divide by total reference words. Compare a span-combining decoder separately because it can produce new text. |
 | Meaning and coverage | Score numbers, negations, identifiers and literal formatting against unnormalized labels. Report missed speech, abstentions, truncated turns and low-confidence retries. Never hide errors by dropping short, hard or empty results. |
 | Silent negatives | Count false insertions per minute of rest, typing or background speech. Empty references have no WER denominator. |
 | Draft stability | Count previously displayed words replaced or removed per 100 final words. Track time to first nonempty draft and gaps during active, changing speech. |

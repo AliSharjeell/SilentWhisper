@@ -138,6 +138,16 @@ flowchart TD
 - **Faint Whisper Boost.** A 39M-parameter whisper model processes microphone audio locally. When it has enough evidence, v2 chooses between complete audio and visual transcripts. The [v3 proposal](docs/silent-whisper-3.md#architecture) explores combining evidence within a phrase.
 - **Typing.** The [desktop bridge](lipreader/bridge.py) sends revisions to the notch and, in live mode, to the focused editor. Use test mode to try recognition without typing into another application.
 
+### Model files in v2.0.0
+
+The [asset manifest](lipreader/assets.py) pins the file sizes and SHA-256 checksums. The installer downloads the INT8 models and their tokenizers.
+
+| Component | ONNX files | Role |
+| --- | --- | --- |
+| Visual recognition | `sw2_encoder_ctc.int8.onnx`, `sw2_decoder_attn.int8.onnx` | A 12-layer Conformer and six-layer attention decoder combine visual evidence with CTC prefix scores. |
+| Faint Whisper Boost | `sw2_faint_whisper_encoder.int8.onnx`, `sw2_faint_whisper_decoder.int8.onnx` | A fine-tuned `whisper-tiny.en` processes [filtered 16 kHz audio](lipreader/faint_whisper.py) when Boost is enabled. |
+| English scoring | `smollm2_360m_int8.onnx` | [SmolLM2](lipreader/language.py) scores alternatives in context. The [word ranker](lipreader/ranking.py) also uses a local English lexicon. |
+
 ---
 
 ## Roadmap

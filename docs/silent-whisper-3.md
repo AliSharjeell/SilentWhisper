@@ -133,3 +133,59 @@ Feed the language scorer only the current dictation’s committed words and expl
 5. Offer disable, rollback and deletion. An incompatible update must load the base model safely. Erase opted-in training examples and derived adapters when the user requests deletion.
 
 One-click adaptation remains experimental until the local training path, data controls and later-session benefit have all been demonstrated.
+
+## Evaluation
+
+Use the [common scorecard](silent-whisper-2.1.md#common-scorecard). Publish raw edit and word counts beside every WER. Report the unweighted average across speakers as well as the pooled result so one frequent speaker cannot hide a regression. Estimate 95% confidence intervals by resampling speakers with all of their takes together. Label single-speaker findings as diagnostics.
+
+### Proposed product targets
+
+These numbers describe what we want to achieve. They are unverified. Set the minimum improvement required over the frozen 2.1 baseline before evaluating the release candidate.
+
+| Measure | Target | Where to measure |
+| --- | --- | --- |
+| True silent WER | Below 20% | Unseen speakers genuinely mouthing, microphone closed |
+| Faint-whisper WER | Below 10% | Paired whisper recordings with Boost, with audio-only and camera-only controls |
+| Draft updates | Every 300–500 ms while text changes | Actual notch and editor during sustained speech |
+| Warm stop-to-final | 95% of turns within 1.5 seconds | Balanced mode on the reference Windows CPU, including any pending editor update |
+| Reliability | Zero wrong-field writes, duplicate final events or microphone opens in camera-only mode | Deterministic fixtures and session lifecycle tests |
+| User effort | Fewer corrections or faster time to accepted text, with meaning preserved | Matched daily tasks against 2.1, typing and voice dictation |
+
+Report long-form coding, quiet rooms, outdoor noise, head angle and previously unseen hardware separately. Include failed starts, empty outputs, dropped jobs, false speech during rest and unsupported editor cases. Publish the slowest tested configuration alongside the reference CPU. Avoid a general accuracy claim when only a single condition reaches its target.
+
+### Would someone use it instead of typing or Wispr Flow?
+
+- [ ] Give each participant equivalent, previously unseen chat, email and coding tasks. Rotate tool order and task wording to reduce practice effects.
+- [ ] In a quiet private room compare typing, conventional voiced dictation, Silent Whisper 2.1 and 3. In a silent setting compare typing with both camera-only versions. Evaluate faint whispers separately where a microphone is appropriate. Use non-sensitive test material and record tool settings.
+- [ ] Start timing when the task is shown and stop after the participant accepts the corrected result. Record retries, corrections, accepted words per minute and critical meaning errors. Score spontaneous tasks against the intended facts and constraints. Use verbatim references for WER only when the original wording is known.
+- [ ] Report paired differences per user. A tool that changes “do not deploy” into “deploy” fails that task regardless of speed. Do not claim parity with another tool from unrelated benchmark scores.
+
+## Delivery
+
+### Model packaging
+
+- [ ] Define versioned ONNX inputs and outputs for cache tensors, masks, valid lengths, timing and resets. Keep [model loading](../lipreader/model.py), the [asset manifest](../lipreader/assets.py) and the [desktop bridge](../lipreader/bridge.py) compatible with the selected bundle.
+- [ ] Export and compare modules separately. Measure WER drift after quantizing the visual encoder, audio encoder, fusion and decoder. Keep sensitive layers at higher precision where degradation is measurable.
+- [ ] Publish component sizes, model hashes, tokenizer version, required runtime, peak memory, cold-start time and supported modes. Test camera-only installation without audio assets, interrupted download, corrupted cache, offline restart and upgrading an existing profile.
+- [ ] Download into a staging directory, verify hashes and run a known-input check before switching versions. Keep a verified previous bundle until the new one starts successfully. Recover without deleting user settings or corrections.
+
+### Milestones and decisions
+
+| Milestone | Deliverable | If evidence is weak |
+| --- | --- | --- |
+| A. Baseline and data | Frozen 2.1 scorecard, split audit and timing pilot | Fix capture, labels or split leakage before adding data |
+| B. Independent encoders | Silent and whisper reports with matched control runs | Keep the better existing component and investigate the failing conditions |
+| C. Streaming fusion | Live replay, missing-input tests, latency curves and error analysis | Keep the independent camera path and 2.1 selector available |
+| D. Windows candidate | Verified bundle, clean install, upgrade, rollback and editor tests | Disable any optional feature that fails independently |
+| E. Release review | Locked evaluation, daily-task study, model card and known limitations | Keep 2.1 as the recommended build if everyday use regresses |
+
+Release only after both primary modes have measured results, the stability and privacy checks pass, and a reviewer can reproduce the comparison with the recorded configuration. Report missed targets openly. Keep hardware-specific acceleration and additional platforms as separate follow-up decisions.
+
+## Research references
+
+- [Streaming Audio-Visual Speech Recognition with Alignment Regularization](https://arxiv.org/abs/2211.02133) motivates testing synchronized chunked encoders.
+- [Unified Streaming and Non-streaming Two-pass End-to-end Model for Speech Recognition](https://arxiv.org/abs/2012.05481) motivates the draft and final passes with tunable lookahead.
+- [Kashiwagi et al., Interspeech 2023](https://www.isca-archive.org/interspeech_2023/kashiwagi23_interspeech.pdf) examines the gap between voiced and silent visual speech.
+- [VALLR](https://arxiv.org/abs/2503.21408) motivates testing phoneme prediction before language-model decoding.
+
+These papers inform the experiments. Silent Whisper needs its own measurements on laptop cameras, microphones and CPUs.

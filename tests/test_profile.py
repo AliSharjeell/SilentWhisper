@@ -4,7 +4,9 @@ import pytest
 
 from lipreader.clips import fit
 from lipreader.english import errors, normalize, sentence
+from lipreader.model import Word
 from lipreader.profile import Profile
+from lipreader.stream import Prediction
 
 
 def test_context_required_and_profile_stays_local(tmp_path):
@@ -50,3 +52,19 @@ def test_numeric_and_contracted_forms_are_comparable():
 def test_unlabeled_video_cannot_become_training_text():
     with pytest.raises(ValueError, match="reserved"):
         fit([Path("TEST.mp4")], None, Profile())
+
+
+def test_local_profile_correction_preserves_later_negation():
+    """SW 2.1 §5 regression: learning 'get' -> 'git' must never erase 'do not' in ranked text."""
+    profile = Profile()
+    assert profile.learn("please run get status now", "please run git status now") == 1
+    raw_words = [Word(w, i, 0.9) for i, w in enumerate(["please", "run", "get", "status", "now"])]
+    pred = Prediction(raw_words, "please run get status now do not push")
+    assert pred.text(profile) == "please run git status now do not push"
+
+    # Even when the edit matches raw and ranked has a slight variant, transfer ONLY that span.
+    profile2 = Profile()
+    assert profile2.learn("please call rows tonight", "please call rose tonight") == 1
+    raw_words2 = [Word(w, i, 0.9) for i, w in enumerate(["please", "call", "rows", "tonight"])]
+    pred2 = Prediction(raw_words2, "please call roes tonight do not wait")
+    assert pred2.text(profile2) == "please call rose tonight do not wait"

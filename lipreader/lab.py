@@ -28,13 +28,95 @@ import numpy as np
 
 from .assets import ROOT
 from .devices import list_devices
-from .faint_whisper import FaintWhisperASR, FaintWhisperMonitor, analyze_whisper_acoustics
+from .faint_whisper import (
+    SAMPLE_RATE,
+    FaintWhisperASR,
+    FaintWhisperMonitor,
+    analyze_whisper_acoustics,
+)
 from .language import English
-from .model import FPS, Reader, decode
-from .stream import Window
+from .model import FPS, MAX_FRAMES, Reader, decode
+from .stream import Segmenter, Window
+from .video import UniformSampler
 from .vision import Tracker
 
 LAB_ROOT = ROOT / ".local" / "sft_lab"
+LAB_MIC_MAX_SECONDS = 120.0
+
+
+def chunk_synchronized_take(
+    crops: np.ndarray,
+    sample_times: np.ndarray | None = None,
+    pcm: np.ndarray | None = None,
+    *,
+    limit: int = Segmenter.limit,
+    context: int = Segmenter.context,
+    fps: float = FPS,
+    sample_rate: int = SAMPLE_RATE,
+) -> list[dict[str, Any]]:
+    """Slice an arbitrarily long take into bounded overlapping windows with exact audio ownership.
+
+    Preserves absolute frame & sample ownership across 20s, 25s, 30s, and 60s+ takes so every
+    visual tick and every audio sample is owned exactly once in order.
+    """
+    n_frames = len(crops)
+    if n_frames == 0:
+        return []
+    if sample_times is None or len(sample_times) != n_frames:
+        times = np.arange(n_frames, dtype=np.float64) / float(fps)
+    else:
+        times = np.asarray(sample_times, dtype=np.float64)
+    t0 = float(times[0])
+    stride = max(1, limit - 2 * context)
+    chunks: list[dict[str, Any]] = []
+    if n_frames <= limit:
+        chunks.append(
+            {
+                "abs_start": 0,
+                "abs_stop": n_frames,
+                "own_start": 0,
+                "own_stop": n_frames,
+                "local_start": 0,
+                "local_stop": None,
+                "crops": crops,
+                "audio": pcm.copy() if pcm is not None else None,
+            }
+        )
+        return chunks
+
+    pos = 0
+    while pos < n_frames:
+        win_start = max(0, pos - context)
+        win_stop = min(n_frames, win_start + limit)
+        is_last = win_stop >= n_frames
+        own_start = pos
+        own_stop = n_frames if is_last else (win_stop - context)
+        local_start = own_start - win_start
+        local_stop = None if is_last else (own_stop - win_start)
+        chunk_pcm = None
+        if pcm is not None and pcm.size > 0:
+            a0 = max(0, round((float(times[win_start]) - t0) * sample_rate))
+            end_t = float(times[win_stop - 1]) + (1.0 / float(fps))
+            a1 = min(pcm.size, round((end_t - t0) * sample_rate))
+            chunk_pcm = pcm[a0:a1].copy() if a1 > a0 else np.zeros(0, dtype=np.float32)
+        chunks.append(
+            {
+                "abs_start": win_start,
+                "abs_stop": win_stop,
+                "own_start": own_start,
+                "own_stop": own_stop,
+                "local_start": local_start,
+                "local_stop": local_stop,
+                "crops": crops[win_start:win_stop],
+                "audio": chunk_pcm,
+            }
+        )
+        if is_last:
+            break
+        pos = own_stop
+        if pos <= win_start:
+            pos = win_start + stride
+    return chunks
 
 DEFAULT_PROMPTS: list[dict[str, Any]] = [
     {"id": "short_hello", "category": "Short", "text": "hello"},
@@ -243,7 +325,13 @@ class LabEngine:
         self.record_inner_lips: list[np.ndarray] = []
         self.record_jaw_pts: list[np.ndarray] = []
         self.record_eye_dists: list[float] = []
+        self.record_sample_times: list[float] = []
+        self.record_duplicates: list[bool] = []
+        self.record_missing: list[bool] = []
+        self.record_discontinuities: int = 0
+        self.record_source_frames: int = 0
         self.record_started: float = 0.0
+        self._sampler = UniformSampler(fps=FPS)
 
         self.samples: list[dict[str, Any]] = []
         self._clip_counter: int = 0
@@ -261,7 +349,7 @@ class LabEngine:
             self.mic.close()
             self.mic = None
         if self.faint_whisper:
-            m = FaintWhisperMonitor(device=self.microphone or None)
+            m = FaintWhisperMonitor(max_seconds=LAB_MIC_MAX_SECONDS, device=self.microphone or None)
             if m.start():
                 self.mic = m
 
@@ -323,7 +411,6 @@ class LabEngine:
 
     def _capture_loop(self):
         cap = None
-        next_sample = time.perf_counter()
         frame_times: list[float] = []
         last_mouth = None
         last_energy = 0.0
@@ -332,6 +419,7 @@ class LabEngine:
                 self._camera_dirty.clear()
                 if cap is not None:
                     cap.release()
+                self._sampler.reset()
                 cap = self._open_camera(self.camera_index)
                 if cap is None:
                     time.sleep(0.5)
@@ -348,9 +436,18 @@ class LabEngine:
                 frame_times.pop(0)
             fps = (len(frame_times) - 1) / max(frame_times[-1] - frame_times[0], 1e-3) if len(frame_times) > 2 else 0.0
 
-            if now >= next_sample:
-                next_sample = max(now + 1.0 / FPS, next_sample + 1.0 / FPS)
-                mouth = self.tracker.track(frame)
+            ticks = self._sampler.push(now, frame)
+            if self.recording:
+                with self.lock:
+                    if self.recording:
+                        self.record_source_frames += 1
+            for tick in ticks:
+                if tick.frame is None:
+                    with self.lock:
+                        if self.recording:
+                            self.record_discontinuities += 1
+                    continue
+                mouth = self.tracker.track(tick.frame)
                 last_mouth = mouth
                 energy = self._compute_energy(mouth) if mouth is not None else 0.0
                 last_energy = energy
@@ -383,6 +480,9 @@ class LabEngine:
                                 else np.zeros((13, 2), dtype=np.float32)
                             )
                             self.record_eye_dists.append(mouth.eye_distance)
+                            self.record_sample_times.append(tick.timestamp)
+                            self.record_duplicates.append(tick.duplicate)
+                            self.record_missing.append(False)
                         elif self.record_crops:
                             self.record_crops.append(self.record_crops[-1])
                             self.record_energies.append(0.0)
@@ -392,6 +492,9 @@ class LabEngine:
                             self.record_inner_lips.append(self.record_inner_lips[-1])
                             self.record_jaw_pts.append(self.record_jaw_pts[-1])
                             self.record_eye_dists.append(self.record_eye_dists[-1])
+                            self.record_sample_times.append(tick.timestamp)
+                            self.record_duplicates.append(True)
+                            self.record_missing.append(True)
 
             h, w = frame.shape[:2]
             vis = cv2.flip(frame, 1)
@@ -428,6 +531,11 @@ class LabEngine:
             self.record_inner_lips = []
             self.record_jaw_pts = []
             self.record_eye_dists = []
+            self.record_sample_times = []
+            self.record_duplicates = []
+            self.record_missing = []
+            self.record_discontinuities = 0
+            self.record_source_frames = 0
             self.record_prompt = prompt
             self.record_started = time.perf_counter()
             self.recording = True
@@ -454,8 +562,14 @@ class LabEngine:
             inner_lips = list(self.record_inner_lips)
             jaw_pts = list(self.record_jaw_pts)
             eye_dists = list(self.record_eye_dists)
+            sample_times_list = list(self.record_sample_times)
+            duplicates_list = list(self.record_duplicates)
+            missing_list = list(self.record_missing)
+            discontinuities = int(self.record_discontinuities)
+            source_frames = int(self.record_source_frames)
             prompt = dict(self.record_prompt or {"id": "custom", "category": "Custom", "text": ""})
-            duration = max(0.05, time.perf_counter() - self.record_started)
+            stopped_at = time.perf_counter()
+            duration = max(0.05, stopped_at - self.record_started)
             use_mic = self.faint_whisper and self.mic is not None
             mic_ref = self.mic
 
@@ -463,44 +577,111 @@ class LabEngine:
             return {"ok": False, "error": "Too few frames captured (<4). Make sure your face is visible and hold slightly longer."}
 
         crops = np.stack(crops_list)
-        pcm = mic_ref.snapshot(min(25.0, duration + 0.15)) if use_mic and mic_ref is not None else None
+        sample_times = np.asarray(sample_times_list, dtype=np.float64)
+        audio_valid_ratio = 0.0
+        audio_overflows = int(mic_ref.overflows) if mic_ref is not None else 0
+        if use_mic and mic_ref is not None:
+            if sample_times.size >= 2:
+                t_a = float(sample_times[0])
+                t_b = float(sample_times[-1]) + (1.0 / float(FPS))
+                pcm, valid_mask = mic_ref.snapshot_interval(t_a, t_b)
+                audio_valid_ratio = float(valid_mask.mean()) if valid_mask.size > 0 else 0.0
+            else:
+                pcm = mic_ref.snapshot(min(LAB_MIC_MAX_SECONDS, duration + 0.15))
+                audio_valid_ratio = 1.0 if pcm.size > 0 else 0.0
+        else:
+            pcm = None
 
         t0 = time.perf_counter()
-        enc_feat, log_probs = self.reader.predict_features(crops)
-        ctc_words = decode(log_probs, self.reader.tokens)
-        ctc_raw = " ".join(w.text for w in ctc_words)
-
-        blank_probs = np.exp(log_probs[:, 0])
-        arg = np.argmax(log_probs, axis=-1)
-        ctc_emissions = 0
-        prev_id = 0
-        for tid in arg:
-            tid_i = int(tid)
-            if tid_i != 0 and tid_i != prev_id:
-                ctc_emissions += 1
-            prev_id = tid_i
-
-        raw_hyps = self.reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
-
-        audio_hints: tuple[tuple[str, float], ...] = ()
-        acoustics = None
-        faint_text = ""
-        faint_conf = -10.0
-        if pcm is not None and pcm.size > 0:
-            acoustics = analyze_whisper_acoustics(pcm)
-            if acoustics.active and self.whisper_asr.available:
-                faint_text, faint_conf = self.whisper_asr.transcribe(pcm)
-                if faint_text and faint_conf >= -0.85:
-                    audio_hints = ((faint_text, faint_conf),)
-
         self.english.set_context("")
-        pred = Window(crops, final=True, audio_hints=audio_hints, acoustics=acoustics).recognize(
-            self.reader, self.english
-        )
+        if len(crops) <= MAX_FRAMES and len(crops) <= Segmenter.limit:
+            enc_feat, log_probs = self.reader.predict_features(crops)
+            ctc_words = decode(log_probs, self.reader.tokens)
+            ctc_raw = " ".join(w.text for w in ctc_words)
+            blank_probs = np.exp(log_probs[:, 0])
+            arg = np.argmax(log_probs, axis=-1)
+            ctc_emissions = 0
+            prev_id = 0
+            for tid in arg:
+                tid_i = int(tid)
+                if tid_i != 0 and tid_i != prev_id:
+                    ctc_emissions += 1
+                prev_id = tid_i
+            raw_hyps = self.reader.decode_hybrid(enc_feat, log_probs, beam_size=4)
+
+            audio_hints: tuple[tuple[str, float], ...] = ()
+            acoustics = None
+            faint_text = ""
+            faint_conf = -10.0
+            if pcm is not None and pcm.size > 0:
+                acoustics = analyze_whisper_acoustics(pcm)
+                if acoustics.active and self.whisper_asr.available:
+                    faint_text, faint_conf = self.whisper_asr.transcribe(pcm)
+                    if faint_text and faint_conf >= -0.85:
+                        audio_hints = ((faint_text, faint_conf),)
+
+            pred = Window(crops, final=True, audio_hints=audio_hints, acoustics=acoustics).recognize(
+                self.reader, self.english
+            )
+            final_pred = pred.ranked.strip()
+        else:
+            # Long take (>160 frames / >20s): stream through bounded synchronized windows.
+            chunks = chunk_synchronized_take(crops, sample_times, pcm)
+            part_preds: list[str] = []
+            part_ctc: list[str] = []
+            part_fw: list[str] = []
+            fw_confs: list[float] = []
+            raw_hyps = []
+            blank_list: list[np.ndarray] = []
+            ctc_emissions = 0
+            for ch in chunks:
+                ch_crops = ch["crops"]
+                ch_pcm = ch["audio"]
+                enc_feat, log_probs = self.reader.predict_features(ch_crops)
+                blank_list.append(np.exp(log_probs[:, 0]))
+                arg = np.argmax(log_probs, axis=-1)
+                prev_id = 0
+                for tid in arg:
+                    tid_i = int(tid)
+                    if tid_i != 0 and tid_i != prev_id:
+                        ctc_emissions += 1
+                    prev_id = tid_i
+                acoustics = analyze_whisper_acoustics(ch_pcm) if (ch_pcm is not None and ch_pcm.size > 0) else None
+                hints: tuple[tuple[str, float], ...] = ()
+                if (
+                    acoustics is not None
+                    and acoustics.active
+                    and self.whisper_asr.available
+                    and ch_pcm is not None
+                ):
+                    ft, fc = self.whisper_asr.transcribe(ch_pcm)
+                    if ft:
+                        part_fw.append(ft)
+                        fw_confs.append(fc)
+                    if ft and fc >= -0.85 and ch["local_start"] == 0 and ch["local_stop"] is None:
+                        hints = ((ft, fc),)
+                win = Window(
+                    ch_crops,
+                    final=True,
+                    start=ch["local_start"],
+                    stop=ch["local_stop"],
+                    audio_hints=hints,
+                    acoustics=acoustics,
+                )
+                pred = win.recognize(self.reader, self.english)
+                if pred.raw:
+                    part_ctc.append(pred.raw)
+                if pred.ranked:
+                    part_preds.append(pred.ranked)
+            blank_probs = np.concatenate(blank_list) if blank_list else np.zeros(1, dtype=np.float32)
+            ctc_raw = " ".join(part_ctc).strip()
+            final_pred = " ".join(part_preds).strip()
+            faint_text = " ".join(part_fw).strip()
+            faint_conf = float(np.mean(fw_confs)) if fw_confs else -10.0
+
         decode_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
         target = str(prompt.get("text", "")).strip()
-        final_pred = pred.ranked.strip()
         wer, edits, ref_words = compute_wer(target, final_pred)
         ctc_wer, _, _ = compute_wer(target, ctc_raw)
 
@@ -526,6 +707,9 @@ class LabEngine:
             jaw_points=np.stack(jaw_pts),
             eye_distance=np.asarray(eye_dists, dtype=np.float32),
             energies=np.asarray(energies, dtype=np.float32),
+            sample_times=sample_times,
+            duplicates=np.asarray(duplicates_list, dtype=bool),
+            missing=np.asarray(missing_list, dtype=bool),
         )
         strip_path = _save_crop_strip(crops, self.session_dir / f"{stem}_strip.jpg")
 
@@ -536,6 +720,11 @@ class LabEngine:
 
         lip_arr = np.stack(lip_gaps)
         jaw_arr = np.stack(jaw_gaps)
+        effective_fps = (
+            (len(sample_times) - 1) / max(float(sample_times[-1] - sample_times[0]), 1e-3)
+            if len(sample_times) >= 2
+            else 0.0
+        )
         record = {
             "clipIndex": idx,
             "take": take_num,
@@ -556,6 +745,15 @@ class LabEngine:
             "diagnostics": {
                 "nFrames": len(crops),
                 "durationSec": round(len(crops) / float(FPS), 2),
+                "wallDurationSec": round(duration, 2),
+                "effectiveSampleFps": round(effective_fps, 2),
+                "sourceFrames": source_frames,
+                "duplicateSamples": int(sum(duplicates_list)),
+                "missingSamples": int(sum(missing_list)),
+                "discontinuities": discontinuities,
+                "audioValidRatio": round(audio_valid_ratio, 4),
+                "audioOverflows": audio_overflows,
+                "timingVersion": 2,
                 "decodeMs": decode_ms,
                 "ctcEmissions": ctc_emissions,
                 "meanBlankProb": round(float(blank_probs.mean()), 4),

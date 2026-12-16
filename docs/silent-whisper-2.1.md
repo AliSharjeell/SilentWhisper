@@ -2,7 +2,12 @@
 
 [Roadmap](../README.md#roadmap) · [Evidence](#evidence) · [Implementation](#implementation) · [Verification](#verification) · [Release decision](#release-decision)
 
-**Status** — Proposed runtime update for Windows. The baseline is [v2.0.0](https://github.com/AliSharjeell/SilentWhisper/tree/v2.0.0). All checkboxes describe future work.
+**Status** — Core runtime, unified 25 Hz clock, anti-aliased resampler, off-thread Whisper decoding, monotonic CTC alignment, local profile edits, bystander guard, and deterministic replay harness are implemented on `main` (verified with `74 passed, 1 skipped` pytest + `ruff` + `cargo test`). The baseline is [v2.0.0](https://github.com/AliSharjeell/SilentWhisper/tree/v2.0.0). Unchecked items below remain for fresh-speaker calibration and Windows release sign-off.
+
+> **Measured findings on shipped v2.0.0 weights (local CPU replay):**
+> - **Faint Whisper Boost (41 unseen short whispers):** `45/237` (`18.99%` WER) → **`44/237` (`18.57%` WER, `24/41` exact)** after content-only Whisper confidence and preserving valid spoken digit codes (`"five five five nine"`, `"one two one two three"`).
+> - **Cross-speaker selector check (`ctc_weight` & CTC-drop guard):** Raising `ctc_weight` above `0.25` or adding a hard CTC-drop cutoff lowered errors on one speaker's 28 silent takes (`64 → 57`), **but regressed unseen StormHacks speaker `p3` (80 silent clips)** (`248/535 = 46.36%`, `21/80` exact at `0.25` vs `249–252/535`, `17/80` exact at `0.35–0.40`). Per the release rules below, `ctc_weight=0.25` remains the default and speaker-specific cutoffs stay disabled.
+> - **Overlap hybrid decoding (`use_hybrid_overlap`):** Implemented and verified with monotonic CTC alignment (`align_tokens_to_ctc`). On 9 legacy long coding takes (>160 frames), enabling Attention on mid-sentence cuts with the current short-clip `v2.0.0` Attention weights regressed edits (`169/253` CTC vs `188/253` hybrid) due to mid-sentence filler insertions; `use_hybrid_overlap` therefore defaults to `False` on `v2.0.0` weights and is ready to enable once [Silent Whisper 3](silent-whisper-3.md) trains a streaming/long-form decoder.
 
 **User outcome** — Put the cursor in an editor, press the shortcut, dictate a long English message and press again. The notch and text field should show the same draft. A pause or an internal window boundary should never duplicate a word, erase a correction or silently turn off Boost.
 

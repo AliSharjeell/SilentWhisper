@@ -20,10 +20,188 @@ class Hypothesis:
     score: float
 
 
+@dataclass(frozen=True)
+class AlignedToken:
+    token_id: int
+    start_frame: int
+    end_frame: int
+    mean_logp: float
+
+
+@dataclass(frozen=True)
+class AlignedWord:
+    text: str
+    start_frame: int
+    end_frame: int
+    score: float
+    tokens: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class AlignmentResult:
+    ok: bool
+    tokens: list[AlignedToken]
+    words: list[AlignedWord]
+    path_score: float
+    mean_logp: float
+    reason: str = ""
+
+
 def decode_pieces(ids: list[int] | tuple[int, ...], tokens: list[str]) -> str:
     eos = len(tokens) - 1
     pieces = [tokens[i] for i in ids if 1 < i < eos]
     return "".join(pieces).replace("▁", " ").strip().lower()
+
+
+def align_tokens_to_ctc(
+    log_probs: np.ndarray,
+    token_ids: list[int] | tuple[int, ...],
+    tokens: list[str],
+    blank: int = 0,
+) -> AlignmentResult:
+    """Monotonic Viterbi forced alignment of `token_ids` to CTC frame log-probs [T, V].
+
+    Excludes control tokens, enforces a blank state between adjacent identical pieces, and
+    reconstructs word boundaries using the first aligned piece's frame for ownership slicing.
+    """
+    eos = len(tokens) - 1
+    seq = [int(i) for i in token_ids if 1 < int(i) < eos]
+    if not seq:
+        return AlignmentResult(True, [], [], 0.0, 0.0)
+
+    lp = np.asarray(log_probs, dtype=np.float64)
+    if lp.ndim != 2 or lp.shape[0] == 0:
+        return AlignmentResult(False, [], [], NEG_INF, NEG_INF, reason="empty_log_probs")
+
+    t_len, vocab = lp.shape
+    if any(tok < 0 or tok >= vocab for tok in seq):
+        return AlignmentResult(False, [], [], NEG_INF, NEG_INF, reason="out_of_vocab")
+
+    adjacent_repeats = sum(1 for i in range(1, len(seq)) if seq[i] == seq[i - 1])
+    if len(seq) + adjacent_repeats > t_len:
+        return AlignmentResult(False, [], [], NEG_INF, NEG_INF, reason="too_few_frames")
+
+    s_len = 2 * len(seq) + 1
+    labels = np.full(s_len, blank, dtype=np.int32)
+    labels[1::2] = seq
+
+    can_skip = np.zeros(s_len, dtype=bool)
+    for s in range(2, s_len):
+        if labels[s] != blank and labels[s] != labels[s - 2]:
+            can_skip[s] = True
+
+    dp = np.full((t_len, s_len), NEG_INF, dtype=np.float64)
+    back = np.full((t_len, s_len), -1, dtype=np.int32)
+    dp[0, 0] = lp[0, blank]
+    dp[0, 1] = lp[0, labels[1]]
+
+    for t in range(1, t_len):
+        prev = dp[t - 1]
+        emit = lp[t, labels]
+        # Candidate 0: stay at state s
+        best_val = prev.copy()
+        best_src = np.arange(s_len, dtype=np.int32)
+
+        # Candidate 1: step from s - 1
+        cand1 = prev[:-1]
+        better1 = cand1 > best_val[1:]
+        best_val[1:] = np.where(better1, cand1, best_val[1:])
+        best_src[1:] = np.where(better1, np.arange(s_len - 1, dtype=np.int32), best_src[1:])
+
+        # Candidate 2: skip blank from s - 2 (strictly forbidden for adjacent identical tokens)
+        if s_len > 2:
+            cand2 = np.where(can_skip[2:], prev[:-2], NEG_INF)
+            better2 = cand2 > best_val[2:]
+            best_val[2:] = np.where(better2, cand2, best_val[2:])
+            best_src[2:] = np.where(better2, np.arange(s_len - 2, dtype=np.int32), best_src[2:])
+
+        dp[t] = np.where(best_val <= NEG_INF * 0.5, NEG_INF, best_val + emit)
+        back[t] = best_src
+
+    end_state = s_len - 1 if dp[t_len - 1, s_len - 1] >= dp[t_len - 1, s_len - 2] else s_len - 2
+    path_score = float(dp[t_len - 1, end_state])
+    if path_score <= NEG_INF * 0.5 or not np.isfinite(path_score):
+        return AlignmentResult(False, [], [], NEG_INF, NEG_INF, reason="impossible_path")
+
+    states = np.empty(t_len, dtype=np.int32)
+    cur = int(end_state)
+    for t in range(t_len - 1, -1, -1):
+        states[t] = cur
+        cur = int(back[t, cur]) if t > 0 else -1
+
+    aligned_tokens: list[AlignedToken] = []
+    for k, tok_id in enumerate(seq):
+        state_idx = 2 * k + 1
+        frames = np.flatnonzero(states == state_idx)
+        if frames.size == 0:
+            return AlignmentResult(False, [], [], NEG_INF, NEG_INF, reason="missing_token_state")
+        tok_logp = float(lp[frames, tok_id].mean())
+        aligned_tokens.append(
+            AlignedToken(
+                token_id=tok_id,
+                start_frame=int(frames[0]),
+                end_frame=int(frames[-1]) + 1,
+                mean_logp=tok_logp,
+            )
+        )
+
+    words: list[AlignedWord] = []
+    cur_text = ""
+    cur_start = 0
+    cur_end = 0
+    cur_min_prob = 1.0
+    cur_toks: list[int] = []
+    for at in aligned_tokens:
+        piece = tokens[at.token_id].lower()
+        prob = float(np.exp(np.clip(at.mean_logp, -50.0, 0.0)))
+        if cur_text and not piece.startswith("▁"):
+            cur_text += piece
+            cur_end = at.end_frame
+            cur_min_prob = min(cur_min_prob, prob)
+            cur_toks.append(at.token_id)
+        else:
+            if cur_text:
+                words.append(
+                    AlignedWord(cur_text, cur_start, cur_end, cur_min_prob, tuple(cur_toks))
+                )
+            cur_text = piece.removeprefix("▁")
+            cur_start = at.start_frame
+            cur_end = at.end_frame
+            cur_min_prob = prob
+            cur_toks = [at.token_id]
+    if cur_text:
+        words.append(AlignedWord(cur_text, cur_start, cur_end, cur_min_prob, tuple(cur_toks)))
+
+    mean_logp = float(np.mean([at.mean_logp for at in aligned_tokens])) if aligned_tokens else 0.0
+    return AlignmentResult(True, aligned_tokens, words, path_score, mean_logp)
+
+
+def _ctc_emission_bounds(
+    t_len: int,
+    ctc_log_probs: np.ndarray | None,
+    max_len_ratio: float = 0.45,
+) -> tuple[int, int, float, int]:
+    """Compute (min_steps, max_steps, cap_norm_len, ctc_emissions) shared by decode & score."""
+    max_steps = max(8, min(120, int(t_len * max_len_ratio) + 4))
+    min_steps = 1
+    cap_norm_len = float(max_steps)
+    ctc_emissions = -1
+    if ctc_log_probs is not None and len(ctc_log_probs) > 0:
+        arg = np.argmax(ctc_log_probs, axis=-1)
+        ctc_emissions = 0
+        prev_id = 0
+        for tid in arg:
+            tid_i = int(tid)
+            if tid_i != 0 and tid_i != prev_id:
+                ctc_emissions += 1
+            prev_id = tid_i
+        if ctc_emissions == 0:
+            return 1, 0, 2.0, 0
+        max_steps = min(max_steps, max(5, int(ctc_emissions * 2.2) + 3))
+        if ctc_emissions >= 6:
+            min_steps = int(ctc_emissions * 0.45)
+        cap_norm_len = max(2.0, ctc_emissions * 1.25)
+    return min_steps, max_steps, cap_norm_len, ctc_emissions
 
 
 def _logsumexp_axis0(arr: np.ndarray) -> np.ndarray:
@@ -177,6 +355,48 @@ class AttentionDecoder:
     def _step(self, ys: np.ndarray, memory: np.ndarray) -> np.ndarray:
         return self.session.run(["log_probs"], {"ys": ys, "memory": memory})[0]
 
+    def score_sequence(
+        self,
+        enc_feat: np.ndarray,
+        ctc_log_probs: np.ndarray | None,
+        token_ids: list[int] | tuple[int, ...],
+        *,
+        ctc_weight: float = 0.25,
+        max_len_ratio: float = 0.45,
+        length_penalty: float = 0.45,
+    ) -> Hypothesis | None:
+        """Score an arbitrary token sequence (e.g. collapsed raw CTC) under identical joint rules."""
+        seq = [int(t) for t in token_ids if 1 < int(t) < self.eos]
+        if not seq:
+            return None
+        if enc_feat.ndim == 2:
+            enc_feat = enc_feat[None, :, :]
+        enc_f32 = enc_feat.astype(np.float32, copy=False)
+        t_len = enc_f32.shape[1]
+        _min_steps, _max_steps, cap_norm_len, _emissions = _ctc_emission_bounds(
+            t_len, ctc_log_probs, max_len_ratio=max_len_ratio
+        )
+
+        # Evaluate attention log-probs on [sos, seq[0], ..., seq[-1]] -> [seq[0], ..., seq[-1], eos]
+        att_sc = 0.0
+        prefix = [self.sos]
+        targets = [*seq, self.eos]
+        for tgt in targets:
+            ys = np.asarray([prefix], dtype=np.int64)
+            logp = self._step(ys, enc_f32)  # [1, V]
+            att_sc += float(logp[0, tgt])
+            prefix.append(tgt)
+
+        use_ctc = ctc_log_probs is not None and ctc_weight > 0.0
+        ctc_sc = ctc_sequence_logprob(ctc_log_probs, seq) if use_ctc else 0.0
+        joint_sc = (1.0 - ctc_weight) * att_sc + ctc_weight * ctc_sc if use_ctc else att_sc
+        eff = min(max(1.0, float(len(seq))), cap_norm_len)
+        score = joint_sc / (eff**length_penalty)
+        text = decode_pieces(seq, self.tokens)
+        if not text:
+            return None
+        return Hypothesis(text, tuple(seq), att_sc, ctc_sc, score)
+
     def decode(
         self,
         enc_feat: np.ndarray,
@@ -193,28 +413,11 @@ class AttentionDecoder:
             enc_feat = enc_feat[None, :, :]
         enc_f32 = enc_feat.astype(np.float32, copy=False)
         t_len = enc_f32.shape[1]
-        max_steps = max(8, min(120, int(t_len * max_len_ratio) + 4))
-        min_steps = 1
-        cap_norm_len = float(max_steps)
-
-        # Anchor min/max decoding steps and length-norm cap to actual CTC visual activity:
-        # - prevents 1-word early truncations ("please"/"okay") on long 2-line dev prompts
-        # - prevents runaway filler hallucinations on short 1-word clips ("hello")
-        if ctc_log_probs is not None and len(ctc_log_probs) > 0:
-            arg = np.argmax(ctc_log_probs, axis=-1)
-            ctc_emissions = 0
-            prev_id = 0
-            for tid in arg:
-                tid_i = int(tid)
-                if tid_i != 0 and tid_i != prev_id:
-                    ctc_emissions += 1
-                prev_id = tid_i
-            if ctc_emissions == 0:
-                return []
-            max_steps = min(max_steps, max(5, int(ctc_emissions * 2.2) + 3))
-            if ctc_emissions >= 6:
-                min_steps = int(ctc_emissions * 0.45)
-            cap_norm_len = max(2.0, ctc_emissions * 1.25)
+        min_steps, max_steps, cap_norm_len, ctc_emissions = _ctc_emission_bounds(
+            t_len, ctc_log_probs, max_len_ratio=max_len_ratio
+        )
+        if ctc_emissions == 0:
+            return []
 
         def rank_score(joint_sc: float, seq_len: int) -> float:
             eff = min(max(1.0, float(seq_len)), cap_norm_len)

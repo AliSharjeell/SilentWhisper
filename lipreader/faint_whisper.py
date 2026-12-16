@@ -12,8 +12,10 @@ local 39M INT8 Faint-Whisper-Tiny hypotheses with visual lip+jaw candidates.
 
 from __future__ import annotations
 
+import math
 import re
 import threading
+import time
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
@@ -27,21 +29,80 @@ from .assets import MODELS
 from .devices import resolve_microphone_device
 
 SAMPLE_RATE = 16_000
-
-
-def has_repetition_loop(text: str) -> bool:
-    """Detect degenerate Whisper greedy decode loops like 'come come come come'."""
-    words = text.split()
-    if len(words) < 3:
-        return False
-    for i in range(len(words) - 2):
-        if words[i] == words[i + 1] == words[i + 2]:
-            return True
-    return any(words[i : i + 2] == words[i + 2 : i + 4] for i in range(len(words) - 3))
-MAX_SECONDS = 25.0
+MAX_SECONDS = 30.0
 WHISPER_SOT = 50257
 WHISPER_NO_TIMESTAMPS = 50362
 WHISPER_EOT = 50256
+
+_DIGIT_WORDS = frozenset(
+    {
+        "zero",
+        "oh",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    }
+)
+
+
+def has_repetition_loop(text: str) -> bool:
+    """Detect degenerate Whisper greedy decode loops while preserving valid spoken codes.
+
+    Allows legitimate repeated digits ("five five five nine", "one two one two three") and
+    intentional double words ("very very good"), while rejecting runaway decoder loops
+    ("come come come come", "thank you thank you thank you", repeated 3-word phrases).
+    """
+    words = text.split()
+    if len(words) < 3:
+        return False
+    # 4+ identical consecutive words is always a loop (including digits).
+    for i in range(len(words) - 3):
+        if words[i] == words[i + 1] == words[i + 2] == words[i + 3]:
+            return True
+    # 3 consecutive identical non-digit words (e.g. "come come come") is a greedy loop.
+    for i in range(len(words) - 2):
+        if words[i] == words[i + 1] == words[i + 2] and words[i] not in _DIGIT_WORDS:
+            return True
+    # 3+ consecutive repeats of a 2-word phrase ("thank you thank you thank you").
+    for i in range(len(words) - 5):
+        if words[i : i + 2] == words[i + 2 : i + 4] == words[i + 4 : i + 6]:
+            return True
+    # Back-to-back repeat of a 3+ word phrase ("i want to i want to").
+    for n in (3, 4):
+        for i in range(len(words) - 2 * n + 1):
+            if words[i : i + n] == words[i + n : i + 2 * n]:
+                return True
+    # Non-digit bigram repeated back-to-back when it dominates a short utterance (4 words).
+    return bool(
+        len(words) == 4 and words[:2] == words[2:4] and not all(w in _DIGIT_WORDS for w in words)
+    )
+
+
+@dataclass(frozen=True)
+class WhisperResult:
+    text: str
+    confidence: float
+    termination: str = "eot"
+    content_tokens: int = 0
+    unexpected_controls: int = 0
+    hit_max_tokens: bool = False
+    verified_prefix: str = ""
 
 # High-frequency fricative/plosive letters that produce strong whisper air turbulence
 # even when vocal cords are completely silent (distinguishes homophenes like cat/hat, sip/zip, pat/mat).
@@ -145,41 +206,168 @@ def score_candidate_acoustics(text: str, acoustics: WhisperAcoustics) -> float:
     return float(np.clip(bonus, -0.25, 0.35))
 
 
+class StreamingResampler:
+    """Continuous anti-aliased mono FIR resampler preserving filter & phase state across blocks."""
+
+    def __init__(self, input_rate: int, target_rate: int = SAMPLE_RATE):
+        self.input_rate = int(input_rate)
+        self.target_rate = int(target_rate)
+        self.ratio = self.input_rate / float(self.target_rate)
+        self._phase = 0.0
+        self._has_carry = False
+        self._carry_y = 0.0
+        if self.input_rate == self.target_rate:
+            self._kernel: np.ndarray | None = None
+            self._hist = np.zeros(0, dtype=np.float32)
+            self.delay_seconds = 0.0
+        else:
+            # Windowed-sinc low-pass filter strictly below target Nyquist to crush aliasing
+            # (e.g. >70 dB attenuation at 12 kHz for 48 kHz -> 16 kHz conversion).
+            cutoff = 0.43 * min(self.input_rate, self.target_rate) / float(self.input_rate)
+            half = max(31, round(16.0 * max(1.0, self.ratio)))
+            taps = 2 * half + 1
+            n = np.arange(taps, dtype=np.float64) - half
+            sinc = 2.0 * cutoff * np.sinc(2.0 * cutoff * n)
+            window = np.blackman(taps)
+            kernel = sinc * window
+            kernel /= kernel.sum()
+            self._kernel = kernel.astype(np.float32)
+            self._hist = np.zeros(taps - 1, dtype=np.float32)
+            self.delay_seconds = half / float(self.input_rate)
+
+    def reset(self) -> None:
+        self._phase = 0.0
+        self._has_carry = False
+        self._carry_y = 0.0
+        if self._kernel is not None:
+            self._hist.fill(0.0)
+
+    def process(self, chunk: np.ndarray) -> np.ndarray:
+        """Convert one mono input block to target_rate while maintaining exact phase continuity."""
+        x = np.asarray(chunk, dtype=np.float32).reshape(-1)
+        if x.size == 0:
+            return np.zeros(0, dtype=np.float32)
+        if self._kernel is None:
+            return x.copy()
+
+        buf = np.concatenate((self._hist, x))
+        # Kernel is symmetric, so valid-mode convolution equals causal FIR filtering.
+        filtered = np.convolve(buf, self._kernel, mode="valid").astype(np.float32, copy=False)
+        self._hist = buf[-(len(self._kernel) - 1) :].copy()
+
+        if self._has_carry:
+            y_ext = np.empty(filtered.size + 1, dtype=np.float32)
+            y_ext[0] = self._carry_y
+            y_ext[1:] = filtered
+        else:
+            y_ext = filtered
+            self._has_carry = True
+
+        span = y_ext.size - 1
+        if span <= 0:
+            self._carry_y = float(y_ext[-1])
+            return np.zeros(0, dtype=np.float32)
+
+        if self._phase < span:
+            count = math.floor((span - 1e-12 - self._phase) / self.ratio) + 1
+            pos = self._phase + np.arange(count, dtype=np.float64) * self.ratio
+            # Guard against rare float boundary landing exactly on span.
+            pos = pos[pos < span]
+            if pos.size > 0:
+                idx = np.floor(pos).astype(np.int64)
+                frac = (pos - idx).astype(np.float32)
+                out = ((1.0 - frac) * y_ext[idx] + frac * y_ext[idx + 1]).astype(np.float32)
+                self._phase = float(pos[-1] + self.ratio - span)
+            else:
+                out = np.zeros(0, dtype=np.float32)
+                self._phase -= span
+        else:
+            out = np.zeros(0, dtype=np.float32)
+            self._phase -= span
+
+        self._carry_y = float(y_ext[-1])
+        return out
+
+
 class FaintWhisperMonitor:
-    """In-memory 16 kHz local microphone ring buffer; never writes audio to disk."""
+    """In-memory 16 kHz local microphone ring buffer anchored to a monotonic clock.
+
+    Never writes audio to disk. Supports exact interval extraction aligned to the video clock,
+    anti-aliased continuous resampling, overflow tracking, and validity masks across gaps.
+    """
 
     def __init__(
         self,
         sample_rate: int = SAMPLE_RATE,
         max_seconds: float = MAX_SECONDS,
         device: str | int | None = None,
+        clock=time.perf_counter,
     ):
         self.sample_rate = sample_rate
         self.max_samples = int(sample_rate * max_seconds)
         self.device = device
+        self._clock = clock
         self._lock = threading.Lock()
-        self._chunks: deque[np.ndarray] = deque()
+        # Each segment: (start_time_s, end_time_s, pcm_16k)
+        self._segments: deque[tuple[float, float, np.ndarray]] = deque()
         self._buffered = 0
         self._stream = None
+        self._resampler: StreamingResampler | None = None
+        self.input_rate: int = sample_rate
+        self.overflows: int = 0
+        self.gap_count: int = 0
+        self._last_end_time: float | None = None
+        self.last_error: str = ""
+
+    def push_block(
+        self,
+        indata: np.ndarray,
+        *,
+        input_rate: int | None = None,
+        end_time: float | None = None,
+        overflow: bool = False,
+    ) -> np.ndarray:
+        """Process one captured audio block into the timestamped 16 kHz ring buffer."""
+        rate = int(input_rate or self.input_rate or self.sample_rate)
+        if self._resampler is None or self._resampler.input_rate != rate:
+            self._resampler = StreamingResampler(rate, self.sample_rate)
+            self.input_rate = rate
+
+        arr = np.asarray(indata, dtype=np.float32)
+        mono_in = arr[:, 0] if arr.ndim >= 2 else arr.reshape(-1)
+        out = self._resampler.process(mono_in)
+        now = float(self._clock()) if end_time is None else float(end_time)
+        # Compensate for the causal FIR group delay so timestamps stay aligned with video frames.
+        t_end = now - self._resampler.delay_seconds
+        dur = out.size / float(self.sample_rate)
+        t_start = t_end - dur
+
+        with self._lock:
+            if overflow:
+                self.overflows += 1
+            if out.size > 0:
+                if self._last_end_time is not None and (t_start - self._last_end_time) > 0.15:
+                    self.gap_count += 1
+                self._last_end_time = t_end
+                self._segments.append((t_start, t_end, out))
+                self._buffered += out.size
+                while self._buffered > self.max_samples and self._segments:
+                    _, _, dropped = self._segments.popleft()
+                    self._buffered -= dropped.size
+        return out
 
     def _open_stream(self, sd, device_index: int | None, input_rate: int):
-        ratio = input_rate / float(self.sample_rate)
+        self._resampler = StreamingResampler(input_rate, self.sample_rate)
+        self.input_rate = input_rate
 
-        def callback(indata, _frames, _time, _status):
-            mono = np.asarray(indata[:, 0], dtype=np.float32)
-            if input_rate != self.sample_rate and mono.size > 1:
-                out_len = max(1, round(mono.size / ratio))
-                xp = np.linspace(0.0, 1.0, mono.size, dtype=np.float32)
-                xnew = np.linspace(0.0, 1.0, out_len, dtype=np.float32)
-                mono = np.interp(xnew, xp, mono).astype(np.float32)
-            else:
-                mono = mono.copy()
-            with self._lock:
-                self._chunks.append(mono)
-                self._buffered += len(mono)
-                while self._buffered > self.max_samples and self._chunks:
-                    dropped = self._chunks.popleft()
-                    self._buffered -= len(dropped)
+        def callback(indata, _frames, _time_info, status):
+            overflow = bool(getattr(status, "input_overflow", False)) if status else False
+            self.push_block(
+                indata,
+                input_rate=input_rate,
+                end_time=float(self._clock()),
+                overflow=overflow,
+            )
 
         blocksize = max(256, round(input_rate * 0.05))
         stream = sd.InputStream(
@@ -194,6 +382,7 @@ class FaintWhisperMonitor:
         return stream
 
     def start(self) -> bool:
+        self.last_error = ""
         try:
             import sounddevice as sd
 
@@ -220,21 +409,53 @@ class FaintWhisperMonitor:
                     try:
                         self._stream = self._open_stream(sd, cand, rate)
                         return True
-                    except (OSError, RuntimeError, ValueError):
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        self.last_error = str(exc)
                         self._stream = None
             return False
-        except (OSError, RuntimeError, ImportError):
+        except (OSError, RuntimeError, ImportError) as exc:
+            self.last_error = str(exc)
             self._stream = None
             return False
+
+    def snapshot_interval(
+        self, start_time: float, end_time: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Extract exact 16 kHz samples and boolean validity mask for [start_time, end_time]."""
+        if end_time <= start_time:
+            return np.zeros(0, dtype=np.float32), np.zeros(0, dtype=bool)
+        n_want = min(self.max_samples, max(1, round((end_time - start_time) * self.sample_rate)))
+        out = np.zeros(n_want, dtype=np.float32)
+        valid = np.zeros(n_want, dtype=bool)
+        with self._lock:
+            segments = list(self._segments)
+        for seg_start, seg_end, pcm in segments:
+            if seg_end <= start_time or seg_start >= end_time or pcm.size == 0:
+                continue
+            ov_start = max(start_time, seg_start)
+            ov_end = min(end_time, seg_end)
+            if ov_end <= ov_start:
+                continue
+            src_i0 = max(0, min(pcm.size, round((ov_start - seg_start) * self.sample_rate)))
+            dst_i0 = max(0, min(n_want, round((ov_start - start_time) * self.sample_rate)))
+            count = min(
+                pcm.size - src_i0,
+                n_want - dst_i0,
+                max(0, round((ov_end - ov_start) * self.sample_rate)),
+            )
+            if count > 0:
+                out[dst_i0 : dst_i0 + count] = pcm[src_i0 : src_i0 + count]
+                valid[dst_i0 : dst_i0 + count] = True
+        return out, valid
 
     def snapshot(self, seconds: float) -> np.ndarray:
         want = min(self.max_samples, max(0, round(seconds * self.sample_rate)))
         if want == 0:
             return np.zeros(0, dtype=np.float32)
         with self._lock:
-            if not self._chunks:
+            if not self._segments:
                 return np.zeros(0, dtype=np.float32)
-            full = np.concatenate(list(self._chunks))
+            full = np.concatenate([seg[2] for seg in self._segments])
         return full[-want:] if len(full) > want else full
 
     def close(self) -> None:
@@ -246,8 +467,11 @@ class FaintWhisperMonitor:
                 self._stream = None
             self._stream = None
         with self._lock:
-            self._chunks.clear()
+            self._segments.clear()
             self._buffered = 0
+            self._last_end_time = None
+            if self._resampler is not None:
+                self._resampler.reset()
 
 
 def _mel_filterbank(sr: int = SAMPLE_RATE, n_fft: int = 400, n_mels: int = 80) -> np.ndarray:
@@ -334,16 +558,18 @@ class FaintWhisperASR:
         self.decoder = ort.InferenceSession(str(dec_path), sess_options=opts, providers=["CPUExecutionProvider"])
         self.tokenizer = Tokenizer.from_file(str(tok_path))
 
-    def transcribe(self, audio: np.ndarray, max_tokens: int = 96) -> tuple[str, float]:
-        """Return (transcript, mean_logprob) from raw 16 kHz audio via Faint-Whisper DSP + ONNX."""
+    def transcribe_detailed(self, audio: np.ndarray, max_tokens: int = 96) -> WhisperResult:
+        """Return structured WhisperResult with content-only confidence and termination telemetry."""
         if not self.available or self.encoder is None or self.decoder is None or self.tokenizer is None:
-            return "", -10.0
+            return WhisperResult("", -10.0, termination="unavailable")
         enhanced = enhance_faint_whisper(audio, SAMPLE_RATE)
         mel = whisper_log_mel(enhanced)
         enc_out = self.encoder.run(["encoder_hidden_states"], {"input_features": mel})[0]
 
         ids = [WHISPER_SOT, WHISPER_NO_TIMESTAMPS]
-        logps: list[float] = []
+        content_logps: list[float] = []
+        unexpected_controls = 0
+        termination = "max_tokens"
         for _ in range(max_tokens):
             dec_in = np.asarray([ids], dtype=np.int64)
             logits = self.decoder.run(
@@ -355,16 +581,47 @@ class FaintWhisperASR:
             lse = m + float(np.log(np.sum(np.exp(np.clip(logits - m, -80.0, 0.0)))))
             tok = int(logits.argmax())
             if tok == WHISPER_EOT:
+                termination = "eot"
                 break
-            # Break degenerate token repetition loops early
-            if len(ids) >= 4 and tok == ids[-1] == ids[-2]:
-                return "", -10.0
-            logps.append(float(logits[tok]) - lse)
+            # Break degenerate 4-token runaway repetition loops early while keeping triple digits.
+            if len(ids) >= 5 and tok == ids[-1] == ids[-2] == ids[-3]:
+                prefix_raw = self.tokenizer.decode(ids[2:-3], skip_special_tokens=True).strip().lower()
+                prefix_clean = " ".join(re.sub(r"[^a-z0-9'\s]", " ", prefix_raw).split())
+                return WhisperResult(
+                    "",
+                    -10.0,
+                    termination="repetition_loop",
+                    content_tokens=len(content_logps),
+                    unexpected_controls=unexpected_controls,
+                    verified_prefix=prefix_clean,
+                )
+            if tok >= WHISPER_EOT:
+                unexpected_controls += 1
+            else:
+                content_logps.append(float(logits[tok]) - lse)
             ids.append(tok)
 
         raw = self.tokenizer.decode(ids[2:], skip_special_tokens=True).strip().lower()
         clean = " ".join(re.sub(r"[^a-z0-9'\s]", " ", raw).split())
         if has_repetition_loop(clean):
-            return "", -10.0
-        conf = float(np.mean(logps)) if logps else -10.0
-        return clean, conf
+            return WhisperResult(
+                "",
+                -10.0,
+                termination="repetition_loop",
+                content_tokens=len(content_logps),
+                unexpected_controls=unexpected_controls,
+            )
+        conf = float(np.mean(content_logps)) if content_logps else -10.0
+        return WhisperResult(
+            clean,
+            conf,
+            termination=termination,
+            content_tokens=len(content_logps),
+            unexpected_controls=unexpected_controls,
+            hit_max_tokens=termination == "max_tokens",
+        )
+
+    def transcribe(self, audio: np.ndarray, max_tokens: int = 96) -> tuple[str, float]:
+        """Return (transcript, mean_logprob) from raw 16 kHz audio via Faint-Whisper DSP + ONNX."""
+        res = self.transcribe_detailed(audio, max_tokens=max_tokens)
+        return res.text, res.confidence

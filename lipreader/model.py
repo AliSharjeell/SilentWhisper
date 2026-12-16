@@ -9,7 +9,7 @@ import onnxruntime as ort
 
 from .adaptation import Adapter
 from .assets import MODELS, ensure_models
-from .attention import AttentionDecoder
+from .attention import AttentionDecoder, Hypothesis
 
 FPS = 25
 SIDE = 88
@@ -21,6 +21,20 @@ class Word:
     text: str
     frame: int
     score: float
+
+
+def ctc_collapsed_tokens(log_probs: np.ndarray, tokens: list[str]) -> tuple[int, ...]:
+    """Return collapsed non-blank, non-control CTC greedy token IDs for exact rescoring."""
+    path = log_probs.argmax(axis=-1)
+    eos = len(tokens) - 1
+    out: list[int] = []
+    last = None
+    for token in path:
+        tok_i = int(token)
+        if tok_i != last and 1 < tok_i < eos:
+            out.append(tok_i)
+        last = tok_i
+    return tuple(out)
 
 
 def decode(log_probs: np.ndarray, tokens: list[str]) -> list[Word]:
@@ -92,13 +106,24 @@ class Reader:
         _, log_probs = self.predict_features(crops)
         return log_probs
 
+    def decode_hybrid_hyps(
+        self, enc_feat: np.ndarray, log_probs: np.ndarray, beam_size: int = 4
+    ) -> list[Hypothesis]:
+        if self.attention is None or enc_feat is None:
+            return []
+        return self.attention.decode(enc_feat, log_probs, beam_size=beam_size)
+
     def decode_hybrid(
         self, enc_feat: np.ndarray, log_probs: np.ndarray, beam_size: int = 4
     ) -> list[tuple[str, float]]:
-        if self.attention is None or enc_feat is None:
-            return []
-        hyps = self.attention.decode(enc_feat, log_probs, beam_size=beam_size)
-        return [(h.text, h.score) for h in hyps]
+        return [(h.text, h.score) for h in self.decode_hybrid_hyps(enc_feat, log_probs, beam_size=beam_size)]
+
+    def score_sequence(
+        self, enc_feat: np.ndarray, log_probs: np.ndarray, token_ids: list[int] | tuple[int, ...]
+    ) -> Hypothesis | None:
+        if self.attention is None or enc_feat is None or not token_ids:
+            return None
+        return self.attention.score_sequence(enc_feat, log_probs, token_ids)
 
     def adapt(self, scores: np.ndarray, crops: np.ndarray) -> np.ndarray:
         if self.adapter is None:

@@ -1,31 +1,47 @@
-"""Bounded streaming windows and automatic visual speech endpointing."""
+"""Bounded streaming windows, overlap hybrid alignment, and automatic visual speech endpointing."""
 
 from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
 
+from .attention import Hypothesis, align_tokens_to_ctc
 from .beam import candidates
-from .faint_whisper import WhisperAcoustics, has_repetition_loop, score_candidate_acoustics
+from .faint_whisper import (
+    FaintWhisperASR,
+    WhisperAcoustics,
+    WhisperResult,
+    analyze_whisper_acoustics,
+    has_repetition_loop,
+    score_candidate_acoustics,
+)
 from .language import English
-from .model import Reader, Word, decode
+from .model import FPS, Reader, Word, ctc_collapsed_tokens, decode
 from .profile import Profile
 from .vision import Mouth
+
+DEFAULT_POLICY = "balanced"
+VALID_POLICIES = frozenset({"instant", "balanced", "max_accuracy"})
 
 
 @dataclass(frozen=True)
 class Prediction:
     words: list[Word]
     ranked: str
+    tentative: str = ""
+    branch: str = "ctc"
+    fallback_reason: str = ""
+    candidates: tuple[str, ...] = ()
+    audio_result: WhisperResult | None = None
 
     @property
     def raw(self):
         return " ".join(w.text for w in self.words)
 
     def text(self, profile: Profile):
-        # Prefer an observed, context-matched personal correction to the LM.
-        corrected = profile.apply(self.raw)
-        return corrected if corrected != self.raw else profile.apply(self.ranked)
+        # Apply personal edits locally to matching spans of `ranked` without ever clobbering
+        # unrelated clauses or negations from `raw`.
+        return profile.apply_to_choice(self.ranked, self.raw)
 
 
 @dataclass(frozen=True)
@@ -37,101 +53,287 @@ class Window:
     whisper: bool = False
     audio_hints: tuple[tuple[str, float], ...] = ()
     acoustics: WhisperAcoustics | None = None
+    audio_pcm: np.ndarray | None = None
+    abs_start: int = 0
+    abs_stop: int | None = None
+    start_time: float | None = None
+    end_time: float | None = None
+    segment_id: int = 0
+    window_id: int = 0
+    utterance_end: bool = True
+    moving_frames: int | None = None
+    policy: str = DEFAULT_POLICY
+    use_fair_raw_ctc: bool = True
+    use_hybrid_overlap: bool = False
+    use_acoustic_bonus: bool = True
+    use_lm_bonus: bool = True
 
-    def recognize(self, reader: Reader, english: English | None = None) -> Prediction:
+    @property
+    def own_abs_start(self) -> int:
+        return self.abs_start + self.start
+
+    @property
+    def own_abs_stop(self) -> int:
+        local_stop = self.stop if self.stop is not None else len(self.crops)
+        return self.abs_start + local_stop
+
+    def _visual_articulation_ok(self) -> bool:
+        # When called directly in unit tests without Segmenter metadata, default to True.
+        if self.moving_frames is None:
+            return True
+        return self.moving_frames >= 6
+
+    def recognize(
+        self,
+        reader: Reader,
+        english: English | None = None,
+        *,
+        whisper_asr: FaintWhisperASR | None = None,
+    ) -> Prediction:
         if hasattr(reader, "predict_features"):
             enc_feat, log_probs = reader.predict_features(self.crops)
         else:
             enc_feat, log_probs = None, reader.predict(self.crops)
         if self.whisper:
             log_probs = reader.adapt(log_probs, self.crops)
-        stop = self.stop if self.stop is not None else len(self.crops)
-        words = [w for w in decode(log_probs, reader.tokens) if self.start <= w.frame < stop]
-        ranked = " ".join(w.text for w in words)
 
-        # Hybrid CTC + Attention decoding on finalization (SW 2)
-        if (
+        stop = self.stop if self.stop is not None else len(self.crops)
+        words_all = decode(log_probs, reader.tokens)
+        words = [w for w in words_all if self.start <= w.frame < stop]
+        raw_owned = " ".join(w.text for w in words)
+        raw_full = " ".join(w.text for w in words_all)
+        is_overlap = bool(self.start or self.stop is not None)
+
+        # Compute acoustics and Whisper audio hints on the worker thread if raw PCM was attached.
+        acoustics = self.acoustics
+        audio_hints = self.audio_hints
+        audio_result: WhisperResult | None = None
+        if self.final and self.audio_pcm is not None and self.audio_pcm.size > 0:
+            if acoustics is None:
+                acoustics = analyze_whisper_acoustics(self.audio_pcm)
+            if (
+                acoustics.active
+                and not audio_hints
+                and whisper_asr is not None
+                and whisper_asr.available
+            ):
+                audio_result = whisper_asr.transcribe_detailed(self.audio_pcm)
+                if audio_result.text and audio_result.confidence >= -0.85:
+                    audio_hints = ((audio_result.text, audio_result.confidence),)
+
+        # Policy "instant" stays on the fast CTC/ranker path.
+        # On overlapping cuts, hybrid attention is opt-in (`use_hybrid_overlap=True`) because the
+        # shipped v2.0.0 attention weights were trained on short complete sentences and regress
+        # mid-sentence cuts (188 vs 169 edits on 9 long coding clips); keep it ready for SW 3.
+        use_hybrid = (
             self.final
+            and self.policy != "instant"
             and enc_feat is not None
             and getattr(reader, "attention", None) is not None
-            and not self.start
-            and self.stop is None
-        ):
-            # Silence gate: if CTC emitted zero words and there is no faint-whisper audio,
-            # do not let the autoregressive Attention decoder hallucinate filler sentences.
-            if not words and not self.audio_hints:
-                return Prediction([], "")
-            hyps = reader.decode_hybrid(enc_feat, log_probs, beam_size=4) if words else []
-            if hyps or self.audio_hints:
-                # 1. Rank visual Hybrid CTC + Attention beams on their native unnormalized scale
-                merged: dict[str, float] = {text: score for text, score in hyps}
-                if ranked and ranked not in merged:
-                    base_score = hyps[-1][1] if hyps else -2.0
-                    merged[ranked] = base_score - 0.5
-                cand_list = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
-                if self.acoustics is not None and self.acoustics.active and cand_list:
-                    cand_list = [
-                        (t, sc + score_candidate_acoustics(t, self.acoustics))
-                        for t, sc in cand_list
-                    ]
-                    cand_list.sort(key=lambda kv: kv[1], reverse=True)
+            and (not is_overlap or self.use_hybrid_overlap)
+        )
 
-                vis_text = ""
+        if use_hybrid:
+            # Silence & bystander gate: if CTC sees zero words across the window, do not let
+            # attention hallucinate filler, and require genuine visual articulation + stronger
+            # audio confidence before permitting an audio rescue.
+            if not words_all:
+                if not audio_hints or is_overlap:
+                    return Prediction([], "", branch="silence_gate", audio_result=audio_result)
+                audio_text, audio_conf = max(audio_hints, key=lambda kv: kv[1])
+                acoustics_ok = acoustics is None or acoustics.active
+                if (
+                    audio_text
+                    and acoustics_ok
+                    and self._visual_articulation_ok()
+                    and audio_conf >= -0.60
+                    and not has_repetition_loop(audio_text)
+                ):
+                    return Prediction(
+                        [],
+                        audio_text,
+                        branch="audio_rescue",
+                        candidates=(audio_text,),
+                        audio_result=audio_result,
+                    )
+                return Prediction(
+                    [],
+                    "",
+                    branch="bystander_blocked",
+                    fallback_reason="empty_ctc_insufficient_evidence",
+                    audio_result=audio_result,
+                )
+
+            beam_size = 4
+            if hasattr(reader, "decode_hybrid_hyps"):
+                hyps_full = reader.decode_hybrid_hyps(enc_feat, log_probs, beam_size=beam_size)
+            else:
+                hyps_pairs = reader.decode_hybrid(enc_feat, log_probs, beam_size=beam_size)
+                hyps_full = [Hypothesis(t, (), sc, sc, sc) for t, sc in hyps_pairs]
+
+            # Build full-window candidate map preserving token IDs & native scores.
+            merged: dict[str, Hypothesis] = {}
+            for h in hyps_full:
+                if h.text and h.text not in merged:
+                    merged[h.text] = h
+
+            # Give raw CTC a fair, exact joint score under the same attention + CTC model
+            # rather than an arbitrary `last_beam - 0.5` penalty.
+            if raw_full and raw_full not in merged:
+                raw_hyp: Hypothesis | None = None
+                if self.use_fair_raw_ctc and hasattr(reader, "score_sequence"):
+                    raw_toks = ctc_collapsed_tokens(log_probs, reader.tokens)
+                    if raw_toks:
+                        raw_hyp = reader.score_sequence(enc_feat, log_probs, raw_toks)
+                if raw_hyp is None:
+                    base_score = hyps_full[-1].score if hyps_full else -2.0
+                    raw_toks = ctc_collapsed_tokens(log_probs, reader.tokens)
+                    raw_hyp = Hypothesis(raw_full, raw_toks, 0.0, 0.0, base_score - 0.5)
+                merged[raw_hyp.text] = raw_hyp
+
+            if merged or audio_hints:
+                scored_cands: list[tuple[Hypothesis, float]] = [
+                    (h, h.score) for h in merged.values()
+                ]
+                scored_cands.sort(key=lambda kv: kv[1], reverse=True)
+                if (
+                    self.use_acoustic_bonus
+                    and acoustics is not None
+                    and acoustics.active
+                    and scored_cands
+                ):
+                    scored_cands = [
+                        (h, sc + score_candidate_acoustics(h.text, acoustics))
+                        for h, sc in scored_cands
+                    ]
+                    scored_cands.sort(key=lambda kv: kv[1], reverse=True)
+
+                best_vis_hyp: Hypothesis | None = None
                 vis_score = -5.0
-                if cand_list:
-                    if english and len(cand_list) > 1:
-                        lm_scores = english.scores([t for t, _ in cand_list])
+                if scored_cands:
+                    if self.use_lm_bonus and english and len(scored_cands) > 1:
+                        lm_scores = english.scores([h.text for h, _ in scored_cands])
                         if lm_scores is not None:
                             best_idx = int(
                                 np.argmax(
                                     [
-                                        sc + 0.06 * (float(lm) / max(1, len(txt.split())))
-                                        for (txt, sc), lm in zip(cand_list, lm_scores, strict=True)
+                                        sc + 0.06 * (float(lm) / max(1, len(h.text.split())))
+                                        for (h, sc), lm in zip(
+                                            scored_cands, lm_scores, strict=True
+                                        )
                                     ]
                                 )
                             )
-                            vis_text, vis_score = cand_list[best_idx]
+                            best_vis_hyp, vis_score = scored_cands[best_idx]
                         else:
-                            vis_text, vis_score = cand_list[0]
+                            best_vis_hyp, vis_score = scored_cands[0]
                     else:
-                        vis_text, vis_score = cand_list[0]
+                        best_vis_hyp, vis_score = scored_cands[0]
 
-                # 2. Confidence-calibrated & LM-guided Audio-Visual fusion (Faint Whisper Boost):
-                # Compare per-word visual confidence + SmolLM2 fluency vs acoustic log-prob + SmolLM2.
+                vis_text = best_vis_hyp.text if best_vis_hyp is not None else ""
+                candidate_texts = tuple(h.text for h, _ in scored_cands)
+
+                # On overlapping windows (start > 0 or stop is not None), align the winning
+                # full-window hybrid token sequence monotonically to CTC frames and emit ONLY
+                # the words owned by [self.start, stop). Never splice unaligned audio into an overlap.
+                if is_overlap:
+                    if best_vis_hyp is not None and best_vis_hyp.tokens:
+                        alignment = align_tokens_to_ctc(
+                            log_probs, best_vis_hyp.tokens, reader.tokens
+                        )
+                        if alignment.ok:
+                            owned_words = [
+                                Word(aw.text, aw.start_frame, aw.score)
+                                for aw in alignment.words
+                                if self.start <= aw.start_frame < stop
+                            ]
+                            owned_text = " ".join(w.text for w in owned_words)
+                            return Prediction(
+                                words,
+                                owned_text,
+                                branch="hybrid_overlap",
+                                candidates=candidate_texts,
+                                audio_result=audio_result,
+                            )
+                        return Prediction(
+                            words,
+                            raw_owned,
+                            branch="ctc_overlap_fallback",
+                            fallback_reason=alignment.reason or "alignment_failed",
+                            candidates=candidate_texts,
+                            audio_result=audio_result,
+                        )
+                    return Prediction(
+                        words,
+                        raw_owned,
+                        branch="ctc_overlap_fallback",
+                        fallback_reason="no_token_ids",
+                        candidates=candidate_texts,
+                        audio_result=audio_result,
+                    )
+
+                # Untrimmed window: confidence-calibrated & LM-guided Audio-Visual fusion.
                 ranked = vis_text
-                if self.audio_hints:
-                    audio_text, audio_conf = max(self.audio_hints, key=lambda kv: kv[1])
-                    if audio_text and audio_conf >= -0.85 and not has_repetition_loop(audio_text):
+                branch = "hybrid_raw_ctc" if (raw_full and vis_text == raw_full) else "hybrid_visual"
+                if audio_hints:
+                    audio_text, audio_conf = max(audio_hints, key=lambda kv: kv[1])
+                    if (
+                        audio_text
+                        and audio_conf >= -0.85
+                        and not has_repetition_loop(audio_text)
+                    ):
+                        if audio_text not in candidate_texts:
+                            candidate_texts = (*candidate_texts, audio_text)
                         if not vis_text:
                             ranked = audio_text
+                            branch = "audio_rescue"
                         elif audio_text != vis_text:
-                            # Attention scores are already divided by eff_len**0.45, so divide by
-                            # words**0.55 to restore true per-word log-prob scale against audio_conf.
                             vis_per_word = vis_score / (max(1, len(vis_text.split())) ** 0.55)
                             lm_bonus_a = 0.0
                             lm_bonus_v = 0.0
-                            if english is not None:
+                            if self.use_lm_bonus and english is not None:
                                 pair_lm = english.scores([vis_text, audio_text])
                                 if pair_lm is not None and len(pair_lm) == 2:
-                                    lm_bonus_v = 0.15 * (float(pair_lm[0]) / max(1, len(vis_text.split())))
-                                    lm_bonus_a = 0.15 * (float(pair_lm[1]) / max(1, len(audio_text.split())))
+                                    lm_bonus_v = 0.15 * (
+                                        float(pair_lm[0]) / max(1, len(vis_text.split()))
+                                    )
+                                    lm_bonus_a = 0.15 * (
+                                        float(pair_lm[1]) / max(1, len(audio_text.split()))
+                                    )
                             if (audio_conf - 0.05 + lm_bonus_a) > (vis_per_word + lm_bonus_v):
                                 ranked = audio_text
-                return Prediction(words, ranked)
+                                branch = "boost_audio"
+                return Prediction(
+                    words,
+                    ranked,
+                    branch=branch,
+                    candidates=candidate_texts,
+                    audio_result=audio_result,
+                )
 
-        # Keep drafts fast. At an overlap boundary use word timestamps, so
-        # sentence-level reranking cannot bring back an already committed word.
-        if english and words and not self.start and self.stop is None:
+        # Drafts and non-attention/legacy readers. At an overlap boundary without attention,
+        # use CTC word timestamps so sentence-level reranking cannot bring back committed words.
+        ranked = raw_owned
+        branch = "ctc_draft" if not self.final else "ctc_final"
+        if english and words and not is_overlap:
             ranker = getattr(english, "ranker", None)
             if not self.whisper and ranker:
                 scorer = english.scores if self.final else None
                 ranked = ranker.read(log_probs, reader.tokens, scorer) or ranked
+                branch = "ranker_final" if self.final else "ranker_draft"
             elif self.final:
                 ranked = (
                     english.choose(candidates(log_probs, reader.tokens), whisper=self.whisper)
                     or ranked
                 )
-        return Prediction(words, ranked)
+                branch = "lm_final"
+        return Prediction(
+            words,
+            ranked,
+            branch=branch,
+            candidates=(ranked,) if ranked else (),
+            audio_result=audio_result,
+        )
 
 
 class Segmenter:
@@ -141,29 +343,66 @@ class Segmenter:
     context = 24
 
     def __init__(
-        self, threshold: float = 0.030, pause: int = 13, interval: int = 6, whisper=False
+        self,
+        threshold: float = 0.030,
+        pause: int = 13,
+        interval: int = 6,
+        whisper: bool = False,
+        early_cut_from: int | None = None,
+        policy: str = DEFAULT_POLICY,
     ):
         self.threshold = threshold
         self.pause = pause
         self.interval = interval
         self.whisper = whisper
+        self.early_cut_from = early_cut_from
+        self.policy = policy if policy in VALID_POLICIES else DEFAULT_POLICY
+        self.segment_id = 0
+        self.window_seq = 0
+        self._total_steps = 0
         self.reset()
 
     def reset(self):
         self.shapes = deque(maxlen=6)
         self.jaws = deque(maxlen=6)
-        self.history = deque(maxlen=12)
-        self.images = []
+        self.history: deque[tuple[np.ndarray, float | None]] = deque(maxlen=12)
+        self.images: list[np.ndarray] = []
+        self.timestamps: list[float | None] = []
         self.missing = self.quiet = self.moving = self.start = self.last_draft = 0
+        self.win_abs_start = 0
 
     @property
     def active(self) -> bool:
         return bool(self.images)
 
+    def _window_time_bounds(self) -> tuple[float | None, float | None]:
+        valid = [t for t in self.timestamps if t is not None]
+        if not valid:
+            return None, None
+        return float(valid[0]), float(valid[-1]) + (1.0 / float(FPS))
+
     def finish(self) -> Window | None:
         window = None
-        if self.active and self.moving >= 4 and len(self.images) > self.start + 4:
-            window = Window(np.stack(self.images), True, self.start, whisper=self.whisper)
+        min_required = self.start if self.start > 0 else 4
+        if self.active and self.moving >= 4 and len(self.images) > min_required:
+            self.window_seq += 1
+            t0, t1 = self._window_time_bounds()
+            window = Window(
+                np.stack(self.images),
+                True,
+                self.start,
+                None,
+                whisper=self.whisper,
+                abs_start=self.win_abs_start,
+                abs_stop=self.win_abs_start + len(self.images),
+                start_time=t0,
+                end_time=t1,
+                segment_id=self.segment_id,
+                window_id=self.window_seq,
+                utterance_end=True,
+                moving_frames=self.moving,
+                policy=self.policy,
+            )
         self.reset()
         return window
 
@@ -182,13 +421,15 @@ class Segmenter:
             jaw_energy = float(jaw_ptp.max())
         return max(lip_energy, jaw_energy)
 
-    def step(self, mouth: Mouth | None) -> Window | None:
+    def step(self, mouth: Mouth | None, timestamp: float | None = None) -> Window | None:
+        self._total_steps += 1
         if mouth is None:
             self.missing += 1
             if self.missing >= 7:
                 return self.finish()
             if self.active:
                 self.images.append(self.images[-1])
+                self.timestamps.append(timestamp)
             return None
 
         self.missing = 0
@@ -201,28 +442,63 @@ class Segmenter:
             self.moving = 0
         if self.active:
             self.images.append(mouth.image)
+            self.timestamps.append(timestamp)
         else:
-            self.history.append(mouth.image)
+            self.history.append((mouth.image, timestamp))
             # Trigger one frame earlier when jaw+lip velocity spikes sharply (200+ WPM onset)
             onset_frames = 2 if energy >= threshold * 1.45 else 3
             if self.moving < onset_frames:
                 return None
-            self.images = list(self.history)
+            self.segment_id += 1
+            self.images = [img for img, _ in self.history]
+            self.timestamps = [ts for _, ts in self.history]
+            self.win_abs_start = 0
             self.history.clear()
         self.quiet = 0 if motion else self.quiet + 1
         # Snap-shut fast pause commit when jaw & lips drop to near-zero energy after clear speech
         fast_pause = (
-            self.moving >= 10 and energy < threshold * 0.35 and self.quiet >= max(9, self.pause - 3)
+            self.moving >= 10
+            and energy < threshold * 0.35
+            and self.quiet >= max(9, self.pause - 3)
         )
         if self.quiet >= self.pause or fast_pause:
             return self.finish()
+
         length = len(self.images)
-        if length >= self.limit:
+        # Optional pause-aware early cut inside a bounded search region before hard 160-frame limit.
+        early_cut = (
+            self.early_cut_from is not None
+            and length >= self.early_cut_from
+            and length > self.start + self.context + 8
+            and self.quiet >= 5
+            and energy < threshold * 0.55
+        )
+        if length >= self.limit or early_cut:
             # Each side sees nearly a second beyond the cut. Only commit words
-            # whose first piece falls in the portion owned by this window.
+            # whose first aligned piece falls in the portion owned by this window.
             cut = length - self.context
-            result = Window(np.stack(self.images), True, self.start, cut, self.whisper)
-            self.images = self.images[cut - self.context :]
+            self.window_seq += 1
+            t0, t1 = self._window_time_bounds()
+            result = Window(
+                np.stack(self.images),
+                True,
+                self.start,
+                cut,
+                self.whisper,
+                abs_start=self.win_abs_start,
+                abs_stop=self.win_abs_start + length,
+                start_time=t0,
+                end_time=t1,
+                segment_id=self.segment_id,
+                window_id=self.window_seq,
+                utterance_end=False,
+                moving_frames=self.moving,
+                policy=self.policy,
+            )
+            shift = cut - self.context
+            self.images = self.images[shift:]
+            self.timestamps = self.timestamps[shift:]
+            self.win_abs_start += shift
             self.start = self.context
             self.last_draft = len(self.images)
             return result
@@ -233,5 +509,21 @@ class Segmenter:
             and self.quiet < self.pause - 3
         ):
             self.last_draft = length
-            return Window(np.stack(self.images), False, self.start, whisper=self.whisper)
+            self.window_seq += 1
+            t0, t1 = self._window_time_bounds()
+            return Window(
+                np.stack(self.images),
+                False,
+                self.start,
+                whisper=self.whisper,
+                abs_start=self.win_abs_start,
+                abs_stop=self.win_abs_start + length,
+                start_time=t0,
+                end_time=t1,
+                segment_id=self.segment_id,
+                window_id=self.window_seq,
+                utterance_end=False,
+                moving_frames=self.moving,
+                policy=self.policy,
+            )
         return None

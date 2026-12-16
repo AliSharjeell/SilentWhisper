@@ -4,6 +4,11 @@ import numpy as np
 
 from lipreader.faint_whisper import (
     SAMPLE_RATE,
+    WHISPER_EOT,
+    WHISPER_NO_TIMESTAMPS,
+    FaintWhisperASR,
+    FaintWhisperMonitor,
+    StreamingResampler,
     analyze_whisper_acoustics,
     enhance_faint_whisper,
     has_repetition_loop,
@@ -89,9 +94,120 @@ def test_calibrated_av_fusion_trusts_confident_whisper_and_ignores_noisy_whisper
 
     # Degenerate repetition loop in Whisper ("call me back come come come") is rejected
     assert has_repetition_loop("call me back come come come come")
+    assert has_repetition_loop("thank you thank you thank you")
+    assert has_repetition_loop("i want to i want to")
     assert not has_repetition_loop("call me back after lunch")
+    # Valid spoken digit codes & intentional doubles are preserved (SW 2.1)
+    assert not has_repetition_loop("five five five nine")
+    assert not has_repetition_loop("one two one two three")
+    assert not has_repetition_loop("very very good")
     r_vis = _FakeReader("hold me back after lunch", -3.0)
     pred3 = Window(
         crops, final=True, audio_hints=(("call me back come come come come", -0.45),)
     ).recognize(r_vis)
     assert pred3.ranked == "hold me back after lunch"
+
+
+def test_streaming_resampler_suppresses_12khz_alias_and_preserves_speech():
+    """SW 2.1 §2: 1s 12 kHz sine at 48 kHz (peak 0.005) in 20 x 50 ms blocks must not alias."""
+    in_rate = 48_000
+    t = np.arange(in_rate, dtype=np.float64) / float(in_rate)
+    tone_12k = (0.005 * np.sin(2.0 * np.pi * 12_000.0 * t)).astype(np.float32)
+
+    monitor = FaintWhisperMonitor(sample_rate=SAMPLE_RATE, max_seconds=5.0)
+    block = in_rate // 20  # 50 ms blocks (20 blocks)
+    for idx in range(20):
+        chunk = tone_12k[idx * block : (idx + 1) * block]
+        monitor.push_block(chunk, input_rate=in_rate, end_time=(idx + 1) * 0.05)
+
+    out = monitor.snapshot(1.0)
+    assert out.size > SAMPLE_RATE - 100
+    # False 3,980 / 4,000 Hz alias peak must be crushed and activity check must stay False.
+    spec = np.abs(np.fft.rfft(out)) / max(1, len(out))
+    freqs = np.fft.rfftfreq(len(out), d=1.0 / SAMPLE_RATE)
+    alias_band = spec[(freqs >= 3500.0) & (freqs <= 4500.0)].max()
+    assert alias_band < 1e-4, f"Expected alias suppression, got peak {alias_band}"
+    assert not analyze_whisper_acoustics(out).active
+
+    # In-band 2.5 kHz tone must survive cleanly and match one-shot conversion across irregular blocks.
+    for rate in (48_000, 44_100):
+        n_in = rate // 2
+        tt = np.arange(n_in, dtype=np.float64) / float(rate)
+        sig = (0.1 * np.sin(2.0 * np.pi * 2500.0 * tt)).astype(np.float32)
+        one_shot = StreamingResampler(rate, SAMPLE_RATE).process(sig)
+        streamed_resampler = StreamingResampler(rate, SAMPLE_RATE)
+        parts = []
+        pos = 0
+        sizes = [137, 941, 2048, 311, 1600, 777]
+        k = 0
+        while pos < n_in:
+            sz = sizes[k % len(sizes)]
+            parts.append(streamed_resampler.process(sig[pos : pos + sz]))
+            pos += sz
+            k += 1
+        streamed = np.concatenate(parts)
+        n_cmp = min(len(one_shot), len(streamed))
+        assert n_cmp > 7000
+        np.testing.assert_allclose(streamed[:n_cmp], one_shot[:n_cmp], atol=1e-5)
+        # In-band energy preserved (>70% amplitude in steady state).
+        assert float(np.sqrt(np.mean(streamed[500:] ** 2))) > 0.05
+
+
+def test_monitor_interval_alignment_gaps_and_overflows():
+    monitor = FaintWhisperMonitor(sample_rate=SAMPLE_RATE, max_seconds=10.0)
+    block = np.full(1600, 0.25, dtype=np.float32)  # 0.1s at 16 kHz
+    monitor.push_block(block, input_rate=SAMPLE_RATE, end_time=10.1, overflow=False)
+    # 0.2s gap between 10.1 and 10.3
+    monitor.push_block(block * 2.0, input_rate=SAMPLE_RATE, end_time=10.4, overflow=True)
+    assert monitor.overflows == 1
+    assert monitor.gap_count == 1
+
+    pcm, valid = monitor.snapshot_interval(10.0, 10.4)
+    assert len(pcm) == 6400
+    assert valid[:1600].all()
+    assert not valid[1650:4750].any()
+    assert valid[4800:].all()
+    assert np.isclose(pcm[100], 0.25, atol=1e-4)
+    assert np.isclose(pcm[5000], 0.50, atol=1e-4)
+
+
+def test_whisper_transcribe_detailed_computes_content_only_confidence():
+    asr = object.__new__(FaintWhisperASR)
+    asr.available = True
+
+    class FakeEnc:
+        def run(self, _out, _inp):
+            return [np.zeros((1, 10, 384), dtype=np.float32)]
+
+    # Emit one unexpected control token (50362), then 2 content tokens (100, 101), then EOT.
+    seq = [WHISPER_NO_TIMESTAMPS, 100, 101, WHISPER_EOT]
+
+    class FakeDec:
+        def __init__(self):
+            self.step = 0
+
+        def run(self, _out, _inp):
+            logits = np.full((1, 51864), -20.0, dtype=np.float32)
+            tok = seq[self.step]
+            self.step += 1
+            logits[0, tok] = 0.0
+            if tok == WHISPER_NO_TIMESTAMPS:
+                logits[0, 50] = -0.1  # Lower confidence on unexpected control token
+            return [logits]
+
+    class FakeTok:
+        def decode(self, ids, skip_special_tokens=True):
+            assert ids == [WHISPER_NO_TIMESTAMPS, 100, 101]
+            return "five five five nine"
+
+    asr.encoder = FakeEnc()
+    asr.decoder = FakeDec()
+    asr.tokenizer = FakeTok()
+
+    res = asr.transcribe_detailed(np.zeros(SAMPLE_RATE, dtype=np.float32))
+    assert res.text == "five five five nine"
+    assert res.termination == "eot"
+    assert res.unexpected_controls == 1
+    assert res.content_tokens == 2
+    assert res.confidence > -0.05  # Control token low prob did not pollute content confidence
+    assert not res.hit_max_tokens

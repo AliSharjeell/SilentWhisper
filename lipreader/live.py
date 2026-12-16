@@ -1,20 +1,22 @@
-"""Connect the 25 Hz tracking loop to asynchronous English captions."""
+"""Connect the 25 Hz tracking loop to asynchronous English captions (off-thread Whisper)."""
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 
 import numpy as np
 
 from .camera import WarmCamera, replay, webcam
-from .faint_whisper import FaintWhisperASR, FaintWhisperMonitor, analyze_whisper_acoustics
+from .faint_whisper import FaintWhisperASR, FaintWhisperMonitor
 from .language import English
 from .model import FPS, Reader
-from .stream import Segmenter, Window
+from .stream import DEFAULT_POLICY, Segmenter, Window
 from .video import sample
 from .vision import Mouth, Tracker
-from .worker import Caption, Decoder
+from .worker import Caption, Decoder, TraceEvent
 
 Preview = Callable[[np.ndarray, Mouth | None, bool, float], None]
 
@@ -34,60 +36,94 @@ def listen(
     keep_camera: bool = False,
     faint_whisper: bool = False,
     microphone: str = "",
+    *,
+    cancel: Event | None = None,
+    session_id: int = 0,
+    policy: str = DEFAULT_POLICY,
+    trace: Callable[[TraceEvent], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    mic_monitor: FaintWhisperMonitor | None = None,
+    whisper_asr: FaintWhisperASR | None = None,
+    frame_source: Iterator[tuple[float, np.ndarray]] | None = None,
+    clock: Callable[[], float] = perf_counter,
 ):
     owned_tracker = tracker is None
     if tracker is None:
         tracker = Tracker()
     else:
         tracker.reset()
-    detector = Segmenter(threshold=threshold)
-    decoder = Decoder(reader, emit, english)
-    mic = FaintWhisperMonitor(device=microphone or None) if (faint_whisper and video is None) else None
-    if mic is not None and not mic.start():
-        mic = None
-    whisper_asr = FaintWhisperASR() if mic is not None else None
-    if video is not None:
+
+    owned_mic = False
+    mic: FaintWhisperMonitor | None = None
+    if faint_whisper:
+        if mic_monitor is not None:
+            mic = mic_monitor
+        elif video is None and frame_source is None:
+            candidate = FaintWhisperMonitor(device=microphone or None, clock=clock)
+            if candidate.start():
+                mic = candidate
+                owned_mic = True
+            elif on_status is not None:
+                on_status("Microphone unavailable. Switched to camera-only dictation.")
+
+    asr = whisper_asr if whisper_asr is not None else (FaintWhisperASR() if mic is not None else None)
+    detector = Segmenter(threshold=threshold, policy=policy)
+    decoder = Decoder(
+        reader,
+        emit,
+        english,
+        whisper_asr=asr,
+        session_id=session_id,
+        trace=trace,
+    )
+
+    owned_source = frame_source is None
+    if frame_source is not None:
+        source = frame_source
+    elif video is not None:
         source = replay(video, stop)
     elif camera_pool is not None:
         source = camera_pool.stream(camera, stop, keep_open=keep_camera)
     else:
         source = webcam(camera, stop)
+
     times = deque(maxlen=31)
     rate = 0.0
     timestamp = 0.0
+    mono_origin: float | None = None
 
     def timed_frames():
-        nonlocal rate
+        nonlocal rate, mono_origin
         for stamp, frame in source:
-            times.append(stamp)
+            # Map relative camera timestamps onto the shared monotonic clock used by audio.
+            if frame_source is None and video is None:
+                if mono_origin is None:
+                    mono_origin = float(clock()) - float(stamp)
+                mono_stamp = mono_origin + float(stamp)
+            else:
+                mono_stamp = float(stamp)
+            times.append(mono_stamp)
             if len(times) > 2 and times[-1] > times[0]:
                 rate = (len(times) - 1) / (times[-1] - times[0])
-            yield stamp, frame
+            yield mono_stamp, frame
 
-    def attach_acoustics(window: Window) -> Window:
+    def attach_audio_slice(window: Window) -> Window:
+        """Copy only the bounded PCM slice on the capture thread; run Whisper on the worker."""
         if mic is None or not window.final:
             return window
-        duration = max(0.35, len(window.crops) / float(FPS))
-        pcm = mic.snapshot(duration)
-        acoustics = analyze_whisper_acoustics(pcm)
-        hints = window.audio_hints
-        if acoustics.active and whisper_asr is not None and whisper_asr.available:
-            audio_text, conf = whisper_asr.transcribe(pcm)
-            if audio_text and conf >= -0.85:
-                hints = (*hints, (audio_text, conf))
-        return Window(
-            window.crops,
-            window.final,
-            window.start,
-            window.stop,
-            window.whisper,
-            hints,
-            acoustics,
-        )
+        if window.start_time is not None and window.end_time is not None:
+            pcm, _valid = mic.snapshot_interval(window.start_time, window.end_time)
+            if pcm.size == 0:
+                duration = max(0.35, len(window.crops) / float(FPS))
+                pcm = mic.snapshot(duration)
+        else:
+            duration = max(0.35, len(window.crops) / float(FPS))
+            pcm = mic.snapshot(duration)
+        return replace(window, audio_pcm=pcm)
 
     try:
         for timestamp, frame in sample(timed_frames()):
-            if stop.is_set():
+            if stop.is_set() or (cancel is not None and cancel.is_set()):
                 break
             if whisper is not None:
                 detector.whisper = whisper()
@@ -95,18 +131,25 @@ def listen(
                 window = detector.finish()
             else:
                 mouth = tracker.track(frame)
-                window = detector.step(mouth)
+                window = detector.step(mouth, timestamp=timestamp)
                 if preview:
                     preview(frame, mouth, detector.active, rate)
             if window:
-                decoder.submit(attach_acoustics(window), timestamp)
-        window = detector.finish()
-        if window:
-            decoder.submit(attach_acoustics(window), timestamp)
+                decoder.submit(attach_audio_slice(window), timestamp)
+        if cancel is not None and cancel.is_set():
+            decoder.cancel()
+        else:
+            window = detector.finish()
+            if window:
+                decoder.submit(attach_audio_slice(window), timestamp)
     finally:
-        if mic is not None:
+        if owned_mic and mic is not None:
             mic.close()
-        source.close()
+        if owned_source and hasattr(source, "close"):
+            source.close()
         if owned_tracker:
             tracker.close()
-        decoder.close()
+        if cancel is not None and cancel.is_set():
+            decoder.cancel()
+        else:
+            decoder.close()

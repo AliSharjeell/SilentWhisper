@@ -14,15 +14,26 @@ from .assets import HF_REPO, ROOT, ensure_all_models, missing_bytes, models_read
 from .camera import WarmCamera
 from .devices import list_devices
 from .dictation import Paragraph, correct_test, local_profile
+from .faint_whisper import FaintWhisperASR
 from .language import English
 from .live import listen
 from .model import Reader
+from .stream import DEFAULT_POLICY, VALID_POLICIES
 from .target import Target, UnsafeTarget
 from .terms import Terms
 from .vision import Tracker
 
 REPLAY = ROOT / "test.mp4"
 lock = threading.Lock()
+_session_counter = 0
+_session_lock = threading.Lock()
+
+
+def _next_session_id() -> int:
+    global _session_counter
+    with _session_lock:
+        _session_counter += 1
+        return _session_counter
 
 
 def emit(kind, **data):
@@ -31,10 +42,12 @@ def emit(kind, **data):
 
 
 class Writer:
-    def __init__(self):
+    def __init__(self, session_id: int = 0):
+        self.session_id = session_id
         self.target = None
         self._lock = threading.Lock()
         self._pending: str | None = None
+        self._closed = False
 
     def bind(self, hwnd):
         import comtypes
@@ -50,12 +63,17 @@ class Writer:
         self.target = None
         with self._lock:
             self._pending = None
+            self._closed = True
         print(f"[target] disabled: {error!r}", file=sys.stderr, flush=True)
         message = str(error) if isinstance(error, UnsafeTarget) else "Can't verify this text field."
         emit("warning", message=message + " Your transcript stays in the app.")
 
-    def queue(self, text: str) -> bool:
+    def queue(self, text: str, *, session_id: int | None = None) -> bool:
         with self._lock:
+            if self._closed:
+                return False
+            if session_id is not None and session_id != self.session_id:
+                return False
             already_queued = self._pending is not None
             self._pending = text
             return not already_queued
@@ -63,6 +81,9 @@ class Writer:
     def flush(self):
         while True:
             with self._lock:
+                if self._closed:
+                    self._pending = None
+                    return
                 text = self._pending
                 self._pending = None
             if text is None or not self.target:
@@ -79,6 +100,7 @@ class Writer:
         self.target = None
         with self._lock:
             self._pending = None
+            self._closed = True
         comtypes.CoUninitialize()
 
 
@@ -90,6 +112,7 @@ class RuntimePool:
         self.reader: Reader | None = None
         self.english: English | None = None
         self.tracker: Tracker | None = None
+        self.whisper_asr: FaintWhisperASR | None = None
         self.camera = WarmCamera()
         self.unload_minutes = unload_minutes
         self._timer: threading.Timer | None = None
@@ -189,6 +212,16 @@ class RuntimePool:
         if unload_now is not None:
             self.unload(expected_gen=unload_now)
 
+    def ensure_whisper_asr(self) -> FaintWhisperASR:
+        with self._lock:
+            if self.whisper_asr is not None:
+                return self.whisper_asr
+        asr = FaintWhisperASR()
+        with self._lock:
+            if self.whisper_asr is None:
+                self.whisper_asr = asr
+            return self.whisper_asr
+
     def unload(self, expected_gen: int | None = None):
         had_any = False
         with self._lock:
@@ -202,6 +235,7 @@ class RuntimePool:
                     self.reader is not None,
                     self.english is not None,
                     self.tracker is not None,
+                    self.whisper_asr is not None,
                     self.camera.index is not None,
                 )
             )
@@ -211,6 +245,7 @@ class RuntimePool:
                 self.tracker = None
             self.reader = None
             self.english = None
+            self.whisper_asr = None
         if had_any:
             gc.collect()
             emit("unloaded")
@@ -224,19 +259,22 @@ class RuntimePool:
                 self.tracker = None
             self.reader = None
             self.english = None
+            self.whisper_asr = None
 
 
 class Session:
     def __init__(self, pool: RuntimePool, request):
         self.pool = pool
+        self.session_id = _next_session_id()
         self.terms = Terms(request.get("vocabulary", []))
         self.text = Paragraph(local_profile(False), self.terms)
         self.can_learn = False
         self.stop = threading.Event()
+        self.cancel_event = threading.Event()
         self.request = request
         self.thread = threading.Thread(target=self.run, name="capture")
         self.next_frame = 0
-        self.writer = Writer() if request["mode"] == "live" else None
+        self.writer = Writer(session_id=self.session_id) if request["mode"] == "live" else None
 
     def preview(self, frame, mouth, active, fps):
         now = perf_counter()
@@ -259,25 +297,45 @@ class Session:
             )
 
     def caption(self, event):
+        if self.cancel_event.is_set() or (
+            getattr(event, "session_id", self.session_id) != self.session_id
+        ):
+            return
         text = self.text.revise(event)
         if event.final and self.pool.english is not None:
             self.pool.english.set_context(self.text.context())
-        emit("caption", text=text, final=event.final, ms=round(event.elapsed * 1000))
-        if self.writer and self.writer.queue(text):
+        payload = {
+            "text": text,
+            "final": event.final,
+            "ms": round(event.elapsed * 1000),
+        }
+        if self.request.get("mode") == "test":
+            payload["branch"] = getattr(event.prediction, "branch", "ctc")
+        emit("caption", **payload)
+        if self.writer and self.writer.queue(text, session_id=self.session_id):
             self.writes.submit(self.writer.flush)
 
     def run(self):
         req = self.request
         self.pool.begin_session(req.get("unloadMinutes"))
+        policy = str(req.get("policy", DEFAULT_POLICY))
+        if policy not in VALID_POLICIES:
+            policy = DEFAULT_POLICY
+        faint_enabled = bool(req.get("faintWhisper", True))
         try:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="caret") as self.writes:
                 if self.writer:
                     self.writes.submit(self.writer.bind, req["hwnd"])
                 try:
                     reader, english, tracker = self.pool.ensure_loaded(announce_loading=True)
+                    whisper_asr = (
+                        self.pool.ensure_whisper_asr()
+                        if (faint_enabled and req["mode"] != "replay")
+                        else None
+                    )
                     english.set_terms(self.terms)
                     english.set_context("")
-                    if not self.stop.is_set():
+                    if not self.stop.is_set() and not self.cancel_event.is_set():
                         listen(
                             reader,
                             english,
@@ -290,13 +348,22 @@ class Session:
                             tracker=tracker,
                             camera_pool=self.pool.camera,
                             keep_camera=self.pool.unload_minutes != 0,
-                            faint_whisper=bool(req.get("faintWhisper", True)),
+                            faint_whisper=faint_enabled,
                             microphone=str(req.get("microphone", "") or ""),
+                            cancel=self.cancel_event,
+                            session_id=self.session_id,
+                            policy=policy,
+                            on_status=lambda message: emit("warning", message=message),
+                            whisper_asr=whisper_asr,
                         )
                 finally:
                     if self.writer:
                         self.writes.submit(self.writer.close).result()
-            self.can_learn = req["mode"] == "test" and len(self.text.raw) == 1
+            self.can_learn = (
+                not self.cancel_event.is_set()
+                and req["mode"] == "test"
+                and len(self.text.raw) == 1
+            )
         except Exception as exc:  # noqa: BLE001 - report camera/decoder errors across IPC
             emit("error", message=str(exc))
         finally:
@@ -398,6 +465,10 @@ def main():
                 emit("devices", **list_devices(refresh=not active_session))
             elif request["action"] == "stop":
                 if current:
+                    current.stop.set()
+            elif request["action"] == "cancel":
+                if current:
+                    current.cancel_event.set()
                     current.stop.set()
             elif request["action"] == "correct" and current:
                 current.correct(request["text"])

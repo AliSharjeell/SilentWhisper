@@ -1,6 +1,7 @@
 from lipreader.dictation import Paragraph, correct_test, local_profile
 from lipreader.profile import Profile
 from lipreader.stream import Prediction
+from lipreader.terms import Terms
 from lipreader.worker import Caption
 
 
@@ -32,3 +33,19 @@ def test_explicit_whisper_correction_is_separate_from_normal_and_replay(tmp_path
     assert local_profile(False, path).apply(phrase.raw[0]) == phrase.raw[0]
     phrase.raw.append("second sentence")
     assert not correct_test("test", False, phrase, changed, path)
+
+
+def test_paragraph_committed_prefix_immutable_and_isolated_from_draft_or_terms():
+    """SW 2.1 §4 & §5: committed prefix never mutates on later phrases and drives context()."""
+    terms = Terms(["GitHub", "Kespora"])
+    transcript = Paragraph(Profile(), terms)
+    assert transcript.revise(Caption(Prediction([], "open git"), True, 0, 0)) == "Open git"
+    assert transcript.committed == "Open git"
+    assert transcript.context() == "Open git"
+    # A later draft/final starting with "hub" must NOT retroactively rewrite committed "Open git".
+    draft = transcript.revise(Caption(Prediction([], "hub kespora", tentative="soon"), False, 0, 1))
+    assert draft == "Open git hub Kespora soon"
+    assert transcript.context() == "Open git"  # Draft & tentative stay out of rolling context
+    final = transcript.revise(Caption(Prediction([], "hub kespora"), True, 0, 2))
+    assert final == "Open git hub Kespora"
+    assert transcript.committed == "Open git hub Kespora"

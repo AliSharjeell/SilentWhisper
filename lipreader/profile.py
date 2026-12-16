@@ -69,13 +69,12 @@ class Profile:
             added += 1
         return added
 
-    def apply(self, raw: str) -> str:
-        if not self.examples:
-            return raw
-        words = normalize(raw)
-        result = []
+    def _find_local_edits(self, words: list[str]) -> list[tuple[int, int, list[str]]]:
+        """Return non-overlapping (start, end, replacement_words) matches in `words`."""
+        if not self.examples or not words:
+            return []
+        edits: list[tuple[int, int, list[str]]] = []
         index = 0
-        changed = False
         while index < len(words):
             votes = Counter()
             for example, count in self.examples.items():
@@ -93,13 +92,91 @@ class Profile:
                     votes[end, example.intended] += (matches + len(heard)) * count
             top = votes.most_common(2)
             if top and (len(top) == 1 or top[0][1] > top[1][1]):
-                index, replacement = top[0][0]
-                result.extend(replacement.split())
-                changed = True
+                end, replacement = top[0][0]
+                edits.append((index, end, replacement.split()))
+                index = end
             else:
-                result.append(words[index])
                 index += 1
-        return " ".join(result) if changed else raw
+        return edits
+
+    def apply(self, raw: str) -> str:
+        if not self.examples:
+            return raw
+        words = normalize(raw)
+        edits = self._find_local_edits(words)
+        if not edits:
+            return raw
+        result: list[str] = []
+        cursor = 0
+        for start, end, replacement in edits:
+            result.extend(words[cursor:start])
+            result.extend(replacement)
+            cursor = end
+        result.extend(words[cursor:])
+        return " ".join(result)
+
+    def apply_to_choice(self, ranked: str, raw: str = "") -> str:
+        """Apply profile edits locally to `ranked` without ever clobbering unrelated spans.
+
+        First tries direct context-matched edits on `ranked`. If an edit was learned from
+        `raw` and does not appear verbatim in `ranked`, transfers only that aligned local
+        span when anchored by matching words in `ranked`, leaving the rest of `ranked` intact.
+        """
+        if not self.examples:
+            return ranked
+        if not ranked:
+            return self.apply(raw) if raw else ranked
+
+        direct = self.apply(ranked)
+        if direct != ranked or not raw or raw == ranked:
+            return direct
+
+        raw_words = normalize(raw)
+        raw_edits = self._find_local_edits(raw_words)
+        if not raw_edits:
+            return ranked
+
+        ranked_words = normalize(ranked)
+        if not ranked_words:
+            return ranked
+
+        # Map exact matching token positions from raw_words -> ranked_words.
+        matcher = SequenceMatcher(None, raw_words, ranked_words, autojunk=False)
+        raw_to_ranked: dict[int, int] = {}
+        for block in matcher.get_matching_blocks():
+            for offset in range(block.size):
+                raw_to_ranked[block.a + offset] = block.b + offset
+
+        negations = frozenset({"no", "not", "never", "dont", "cannot", "cant", "wont", "neither", "nor"})
+        out = list(ranked_words)
+        # Apply from right to left so earlier spans keep stable indices.
+        changed = False
+        for a, b, replacement in reversed(raw_edits):
+            # Find nearest matched anchor immediately left of `a` and right of `b`.
+            left_idx = None
+            for i in range(a - 1, max(-1, a - 3), -1):
+                if i in raw_to_ranked:
+                    left_idx = raw_to_ranked[i] + (a - i)
+                    break
+            right_idx = None
+            for j in range(b, min(len(raw_words), b + 2)):
+                if j in raw_to_ranked:
+                    right_idx = raw_to_ranked[j] - (j - b)
+                    break
+            if left_idx is None or right_idx is None:
+                continue
+            if not (0 <= left_idx < right_idx <= len(out)):
+                continue
+            # Only replace a bounded, unambiguous span and never erase an unrelated negation.
+            span = out[left_idx:right_idx]
+            if len(span) > max(4, (b - a) + 1):
+                continue
+            raw_span = raw_words[a:b]
+            if any(w in negations for w in span) and not any(w in negations for w in raw_span):
+                continue
+            out[left_idx:right_idx] = replacement
+            changed = True
+        return " ".join(out) if changed else ranked
 
     def save(self, path: Path = PROFILE):
         path.parent.mkdir(parents=True, exist_ok=True)

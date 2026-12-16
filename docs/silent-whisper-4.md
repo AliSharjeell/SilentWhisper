@@ -55,6 +55,45 @@ xychart-beta
 
 The second group averages 7.2 words per take versus 5.4 in the first. It could also differ in vocabulary and difficulty. Treat the gap as a reason to balance the next test. Both groups still belong to one development speaker.
 
+### Would giving the model more time help?
+
+I reran the same 108 clips with a wider search. The beam is the number of alternative sequences the decoder keeps exploring. Increasing it from four to eight leaves capture and model weights unchanged. The decoder also expands its internal token shortlist as a function of beam width.
+
+| V3 visual replay | Selected WER | Best list WER with answer key | Exact clips | Median / p95 decode time |
+| --- | ---: | ---: | ---: | ---: |
+| p3, beam 4 | 247/535 · 46.17% | 188/535 · 35.14% | 18/80 | 1.73 / 2.54 s |
+| p3, beam 8 | 244/535 · 45.61% | 170/535 · 31.78% | 18/80 | 1.85 / 2.92 s |
+| Personal, beam 4 | 64/165 · 38.79% | 44/165 · 26.67% | 12/28 | 0.53 / 0.82 s |
+| Personal, beam 8 | 62/165 · 37.58% | 43/165 · 26.06% | 12/28 | 0.61 / 1.10 s |
+
+**Keep the default fast for now.** Doubling the beam made 18 more edits avoidable on p3, yet the selector recovered only three. It returned zero extra perfect clips on either set. Try spending extra time on uncertain spans with a better selector. Measure the cost in the running app before offering a slower mode.
+
+<details>
+<summary>How to reproduce the audit</summary>
+
+- Use the [v3.0.0 source](https://github.com/AliSharjeell/SilentWhisper/tree/e9fd2e5), matching local INT8 bundles, Windows 11, Intel i7-12700H, ONNX Runtime 1.32.0 CPU provider. I checked the two visual weight pairs against the frozen v2.1 and Stage 1B hashes. Both runs used the v3 runtime, once with `Reader(model_id="sw2")` and once with `Reader(model_id="sw3-pro")`. Flash shares the visual files. The Boost figures come from the existing scorecard.
+- Use the original local webcam export (`split == "silent_test"`) and personal visual export (`split == "unseen_val"`, `mode == "silent"`, long coding excluded). Center-crop to 88 × 88, preserve frame order, reset English context each time and use [the repository normalizer](../lipreader/english.py) for both splits and prompt matching. Count exact normalized token-sequence matches against `silent_train` in the webcam archive.
+- For each clip run the following with `reader` and `english` loaded once. For the width-eight probe only, override the width passed to [Reader.decode_hybrid_hyps](../lipreader/model.py) from [Window.recognize](../lipreader/stream.py). Keep decoding weights and all other options fixed. Sum edit counts before dividing by total reference words.
+
+```python
+from lipreader.replay import edit_breakdown
+from lipreader.stream import Window
+
+english.set_context("")
+prediction = Window(crops, final=True).recognize(reader, english)
+assert prediction.audio_result is None
+pool = {*prediction.candidates, prediction.raw, prediction.ranked}
+first = prediction.candidates[0] if prediction.candidates else prediction.ranked
+raw = edit_breakdown(reference, prediction.raw)
+before_lm = edit_breakdown(reference, first)
+selected = edit_breakdown(reference, prediction.ranked)
+best_possible_edits = min(edit_breakdown(reference, text).edits for text in pool)
+```
+
+One pass per condition, timing the whole final-window call after models loaded. These times include the complete crop sequence. They exclude capture, endpointing, text insertion and editor corrections. They are indicative, and cannot be compared directly to live stop-to-final latency. Only aggregate results are included here. Reproducing the personal set requires the private recordings.
+
+</details>
+
 ## Where to get the video
 
 **First choices.** Recruit people to mouth sentences silently, pilot CANDOR for natural laptop video, and use AMI for turn-taking and false activations. For streamers, start with a small creator-approved sample and the Shofo card below. Count usable seconds with an active, visible English speaker. A 100-hour livestream might yield very little after filtering.

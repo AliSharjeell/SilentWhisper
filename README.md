@@ -8,15 +8,18 @@
 
 ### Speak silently. *Type anywhere.*
 
-**Turn your laptop webcam into a private, real-time English dictation engine — 100% local on CPU, with Hybrid Lip + Jaw Reading and toggleable Faint Whisper Boost.**
+**Mouth words to your webcam or whisper softly to type in Windows apps. English dictation runs locally on your CPU.**
 
 <p>
   <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://huggingface.co/alisharjeell/silent-whisper-v2"><b>HuggingFace Models (SW 2)</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v2.0.0)</b></a> &nbsp;·&nbsp;
   <a href="#silent-whisper-1-vs-silent-whisper-2"><b>SW 1 vs SW 2</b></a> &nbsp;·&nbsp;
-  <a href="#architecture"><b>Architecture</b></a>
+  <a href="#architecture"><b>Architecture</b></a> &nbsp;·&nbsp;
+  <a href="#roadmap"><b>Roadmap</b></a>
 </p>
+
+<sub>Current release <b>v2.0.0</b> &nbsp;·&nbsp; Read the plans for <a href="docs/silent-whisper-2.1.md"><b>Silent Whisper 2.1</b></a> and <a href="docs/silent-whisper-3.md"><b>Silent Whisper 3</b></a>.</sub>
 
 <br />
 
@@ -146,17 +149,22 @@ flowchart LR
 
 ## Roadmap
 
-```mermaid
-flowchart LR
-    S1["Silent Whisper 1 (Shipped v1.0.1): Frozen CTC + Lattice + SmolLM2"] --> S2["Silent Whisper 2 (Shipped v2.0.0): Hybrid CTC+Attention, Jaw+Lip, Faint Whisper Boost & Auto-Updater"]
-    S2 --> S3["Silent Whisper 3 (Next): End-to-End VSR-LLM, Causal Streaming Conformer & 1-Click Personal LoRA"]
-    S3 --> S4["Silent Whisper 4: Smart Punctuation, NPU/iGPU Acceleration & macOS/Linux"]
-```
+**Silent Whisper 2.0.0 is available for Windows.** The next two releases are in planning. Their performance targets are goals for testing.
 
-- **Silent Whisper 1 (`v1.0.1` — Shipped):** Frozen Auto-AVSR CTC + 131K lexicon + word lattice + SmolLM2-360M rolling context (`19.28%` LRS3 dev, `29.45%` LRS3 test).
-- **Silent Whisper 2 (`v2.0.0` — Current Release):** Hybrid CTC + 6-Layer Attention + Watanabe in-beam CTC, Jaw + Lip tracking, real silent-webcam & dev-prompting SFT, Faint Whisper Boost (`25.74%` unseen laptop WER), OS camera/mic pickers, and GitHub auto-updater.
-- **Silent Whisper 3 *(Planned)*:** End-to-end VSR-LLM (`50K–100K+` clips), causal streaming Conformer for infinite paragraphs, teacher distillation, and 1-click personal LoRA adaptation right from the built-in SFT Lab.
-- **Silent Whisper 4 *(Planned)*:** Smart auto-punctuation & silent editing commands, OpenVINO / DirectML / CoreML NPU/iGPU acceleration, and macOS / Linux installers.
+| Version | Status | What changes for you |
+| --- | --- | --- |
+| [Silent Whisper 2](https://github.com/AliSharjeell/SilentWhisper/releases/tag/v2.0.0) | Released | Live drafts, lip and jaw tracking, optional Faint Whisper Boost and custom vocabulary |
+| [Silent Whisper 2.1](docs/silent-whisper-2.1.md) | Planned | Keep dictating through long sentences, reduce repeated or missing words at pauses and keep the webcam responsive while earlier words are checked |
+| [Silent Whisper 3](docs/silent-whisper-3.md) | Proposed | Train for genuine silent mouthing and faint whispers, combine camera and microphone evidence over time and learn from corrections you choose to save |
+| Silent Whisper 4 | Exploring | Hardware acceleration, additional desktop platforms and hands-free editing commands |
+
+### [Silent Whisper 2.1 — Reliable long-form dictation](docs/silent-whisper-2.1.md)
+
+The first priority is the live experience with the models you already have. During uninterrupted speech, v2 can skip its stronger final pass when it splits a long recording into smaller windows. The plan covers synchronized capture, overlap handling, safer text revisions and [tests for continuous dictation](docs/silent-whisper-2.1.md#verification).
+
+### [Silent Whisper 3 — Learning from lips and faint whispers](docs/silent-whisper-3.md)
+
+The next model will be evaluated on unseen speakers, spontaneous paragraphs, noisy rooms and technical vocabulary. The proposed design keeps a complete camera-only path. With Boost enabled, it can use different evidence for different parts of a phrase. The [evaluation plan](docs/silent-whisper-3.md#evaluation) measures mistakes, response time and how long it takes to finish editing a message.
 
 ---
 

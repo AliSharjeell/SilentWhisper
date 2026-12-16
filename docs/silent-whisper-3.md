@@ -91,3 +91,45 @@ Begin with a pilot that covers every row. Inspect tracking, label quality, speak
 - [ ] Keep raw recordings, transcripts, checkpoints and identifiable metadata outside Git. Ordinary dictation contributes no training data. Make lab capture, local adaptation and any external data contribution separate explicit choices. Record source usage restrictions and exclude material without suitable permissions.
 
 **Data exit test** — Publish aggregate split counts, coverage gaps and deduplication checks. Reject a release evaluation with shared recordings or untracked provenance. Keep a fixed development replay set for everyday debugging.
+
+## Training
+
+### Experiment order
+
+Run the smallest experiment that can settle each decision. Keep the scorer, speaker splits, hardware, beam width and context policy fixed unless the experiment changes that variable.
+
+| Stage | Work | Evidence required to continue |
+| --- | --- | --- |
+| 0. Reproduce | Replay the frozen 2.1 build with camera only, audio only and Boost on paired takes. Save raw CTC, final WER, editor latency and failure counts. | A second run matches word counts and model hashes. Explain timing variance. |
+| 1. Visual baseline | Start from [hybrid training](../training/kaggle/sw2_hybrid_train/sw2_hybrid_train.py). Fine-tune on genuine mouthing and varied webcam conditions. Compare frozen layers, partial unfreezing and a phoneme head. | Improvements on new silent prompts and speakers persist without a language model. Measure voiced and whispered video regressions. |
+| 2. Acoustic baseline | Extend [whisper training](../training/kaggle/sw2_faint_whisper_asr/train_faint_whisper.py). Compare current and stronger encoders on the same quiet, noisy and distant speech. | Lower whisper error at an acceptable CPU cost. Quantify bystander substitutions and hallucinations in silence. |
+| 3. Fusion | Freeze both encoders, learn alignment and reliability, then selectively unfreeze upper layers. Compare sentence selection, aligned span selection and feature fusion. | Beat the stronger single input on the paired whisper set. Keep camera-only quality when audio disappears. |
+| 4. Streaming student | Distill a full-context teacher into a chunked model. Vary lookahead, cache length and update stride one at a time. | A measured latency and quality curve with bounded memory on sustained speech. |
+| 5. Language and adaptation | Test vocabulary bias, constrained rescoring, punctuation and personal adapters separately. Evaluate the visual-to-LLM challenger under the same conditions. | Measure exact terms, changed meanings, rejected revisions and manual corrections for each addition. |
+| 6. Export | Compare floating point, mixed precision and INT8 from the chosen checkpoint. Test the actual Windows bundle. | Output parity on fixtures and a measured quality, memory and speed report for the shipped graph. |
+
+### Training rules
+
+- **Losses.** Start with visual CTC and attention losses. Add an acoustic loss only for valid audio, a fused transcript loss for aligned pairs and an optional alignment loss where timing is known. Track each loss independently. Mask padded, missing and unlabeled spans. Record every weight in the run configuration.
+- **Robustness.** Include clean pairs, deliberately missing audio, noisy audio, partial visual occlusion and small timestamp shifts. Use modality dropout to teach fallback. Train explicit no-speech examples so a background speaker cannot provide a transcript for an inactive user. Check failure rates separately for each condition.
+- **Distillation.** A larger teacher can use future context during training. Align its outputs to the student timeline and mask uncertain or misaligned targets. Keep human labels in the objective. Compare with an otherwise identical student trained without teacher predictions. Never require audio at inference for the silent path.
+- **Reproducibility.** Save code revision, dataset manifest hash, initialization, seeds, augmentation mix, loss weights, learning schedule, optimizer state and validation history. Test resume from a checkpoint and completion of a distributed evaluation on a small pilot before scaling up. Report multiple seeds for close decisions.
+- **Selection.** Reject candidates that regress on silence, bystanders or critical terms even when aggregate WER improves. Choose the least expensive model that meets the development criteria. Fit the confidence policy after model selection and freeze it before release testing.
+
+## Personalization
+
+### Start with words the user actually cares about
+
+Use the existing [vocabulary UI](../ui/Settings.tsx) and [term matching](../lipreader/terms.py) as the baseline. Test a bounded bonus for supported names and phrases during search. A saved term must not cause unrelated phrases to turn into that term. Measure near-misses, such as “get help” turning into “GitHub”.
+
+Feed the language scorer only the current dictation’s committed words and explicitly supplied vocabulary. Keep suggestions grounded in recognized candidates. Test formatting separately on “do not merge”, “port 8080”, “v2.1”, `getUserById` and filenames. Preserve case, symbols, digits and negations. Offer an undo action for the last automatic correction. Never execute dictated text as a command.
+
+### Optional local adapters
+
+1. The user opts into calibration and chooses which corrected examples to retain. Show exactly what is saved and offer deletion. Ordinary editor activity stays outside the training set.
+2. Compare a dictionary, [existing correction profiles](../lipreader/profile.py), a lightweight prediction head and low-rank adapters (LoRA). Measure how quality changes with increasing **distinct** examples and a separate later session.
+3. Train adapters against a frozen compatible base. Budget training time, memory and battery independently from inference. Keep the standard model available while training and allow cancellation.
+4. Version each adapter with the base model hash, tokenizer and preprocessing version. Evaluate on reserved personal examples and general regression fixtures. Activate only after a clear benefit. Otherwise keep the previous profile.
+5. Offer disable, rollback and deletion. An incompatible update must load the base model safely. Erase opted-in training examples and derived adapters when the user requests deletion.
+
+One-click adaptation remains experimental until the local training path, data controls and later-session benefit have all been demonstrated.

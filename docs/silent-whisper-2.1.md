@@ -1,0 +1,67 @@
+# Silent Whisper 2.1 — Reliable long-form dictation
+
+[Roadmap](../README.md#roadmap) · [Evidence](#evidence) · [Implementation](#implementation) · [Verification](#verification) · [Release decision](#release-decision)
+
+**Status** — Proposed runtime update for Windows. The baseline is [v2.0.0](https://github.com/AliSharjeell/SilentWhisper/tree/v2.0.0). All checkboxes describe future work.
+
+**User outcome** — Put the cursor in an editor, press the shortcut, dictate a long English message and press again. The notch and text field should show the same draft. A pause or an internal window boundary should never duplicate a word, erase a correction or silently turn off Boost.
+
+Keep the existing ONNX weights, CPU support, shortcut, optional microphone and local inference. Preserve native camera capture and sample at 25 Hz for the model. Start with beam width 4. Training a new encoder, adding a larger language model and shipping new platforms are outside this release.
+
+## Evidence
+
+### Two different failures
+
+1. **Streaming loses information at a cut.** The [segmenter](../lipreader/stream.py) emits a trimmed window at 160 samples (6.4 seconds at 25 Hz). The current final decoder requires an untrimmed window. Overlapping windows therefore skip attention, sentence rescoring and Boost selection until the segment resets. Replaying landmarks from 17 completed coding takes triggered that path on nine. All nine were training takes. This checks the code path only.
+2. **Even an intact clip can be wrong.** None of the four coding validation takes hit that path. All four still had errors in full-clip decoding. Better stitching alone cannot fix long-form recognition.
+
+### What changes the choice of decoder
+
+A local diagnostic replayed 73 validation takes from one speaker using saved mouth crops, the released weights and no profile, custom terms or previous-sentence context. The values below are **word edits / reference words**. Compare columns within each row. Only whispered takes have paired audio.
+
+| Recording group | v2 raw CTC | v2 camera final | Whisper audio alone | v2 Boost |
+| --- | ---: | ---: | ---: | ---: |
+| Silent mouthing, 28 takes of 5 prompts | 54 / 165 | 64 / 165 | — | — |
+| Short whispers, 41 takes of 10 prompts | 125 / 237 | 99 / 237 | 55 / 237 | 45 / 237 |
+| Long whispers, 4 takes of 1 coding prompt | 83 / 112 | 85 / 112 | 81 / 112 | 75 / 112 |
+
+CTC is the fast frame-based prediction. The camera final adds attention and English scoring. Those extra steps helped on short whispers and hurt on the silent subset. Keep both candidates available during development.
+
+Across the same 45 whispers, widening the visual beam from 4 to 8 took **12.61 vs 24.19 seconds** in total for hybrid search alone on an i7-12700H. Boost produced **120 edits over 349 words** at both widths. Encoder, audio, language scoring, queue and editor time are excluded. A wider beam needs new evidence before becoming a default.
+
+These recordings helped select checkpoints. Use them to reproduce failures. Reserve separate speakers, sessions and prompt families for release evaluation. A whole-clip replay bypasses capture, endpoint detection and the editor. It cannot establish live accuracy or latency.
+
+## Implementation
+
+Work in the order below. Each stage should produce a runnable test and a small, independently reversible change.
+
+### 1. Establish a live baseline
+
+- [ ] Add a deterministic replay harness around [live.py](../lipreader/live.py), [stream.py](../lipreader/stream.py), [worker.py](../lipreader/worker.py) and [dictation.py](../lipreader/dictation.py). Inject a clock, timestamped observations, optional synchronized PCM and a recording writer. Run it against the v2.0.0 behavior before changing decoding.
+- [ ] Give each session, segment and window a sequence number. Trace sample range, window ownership, draft/final flag, queue delay, decoder chosen, reason for fallback, processing times and last successful editor write. Keep traces opt-in and omit transcripts, frames, audio, window titles and field contents.
+- [ ] Separate deterministic replay from wall-clock profiling. Use the former for output correctness and the latter for CPU load, queue growth and deadlines. Keep [the clip benchmark](../training/benchmark_sw2.py) as an independent encoder and decoder check.
+- [ ] Freeze a manifest of evaluation IDs, model hashes, code revision, device settings, scorer version and test hardware. Use the same manifest on both sides of a comparison.
+
+**Exit test** — A synthetic continuous utterance reliably reproduces the 160-frame fallback. A short, clean utterance and a silent negative control produce repeatable results.
+
+### 2. Use one clock for capture, training and replay
+
+The [lab](../lipreader/lab.py) resets its sampling deadline from the current frame. [Live sampling](../lipreader/video.py) uses a uniform clock. Saved frame counts and approximate audio durations suggest that some long lab clips had only 16–20 samples per second. Timestamp new captures to verify this estimate.
+
+- [ ] Timestamp source frames on a monotonic clock before tracking. Reuse the live sampler in the lab. Record source rate, selected sample times, duplicate frames, missing observations and discontinuities independently.
+- [ ] Map audio block sample indices to the same timeline. Account for resampling to 16 kHz and device latency. Keep an explicit validity mask for gaps. Freeze audio for the exact window interval, including overlap, before queuing inference.
+- [ ] Keep the existing tracking-loss and camera-stall reset behavior explicit. Mark a gap across a stalled camera rather than stretching the last mouth image over it. Never invent missing speech.
+- [ ] Store timing metadata only for intentional lab recordings. Keep older recordings readable and flag approximate timing. Exclude those clips from strict synchronization tests.
+
+**Exit test** — Replay 24, 30 and 60 fps sources with jitter, delayed audio and a stall. For a continuous synthetic 10-second source, expect 250 model samples within one sample of endpoint rounding. Verify that a known audiovisual marker stays within one 40 ms model tick after alignment.
+
+### 3. Move whisper inference off the camera loop
+
+[Live capture](../lipreader/live.py) currently transcribes a final window before submitting it to the visual decoder. That work can delay tracking while the speaker continues.
+
+- [ ] Copy the bounded audio slice and enqueue it with immutable window metadata. Run recognition in a worker. Start with a single ordered finalization queue and profile separate audio and visual workers under the same total CPU thread budget.
+- [ ] Replace only obsolete draft jobs. Keep finals ordered and preserve their inputs. When the queue is under pressure, reduce draft frequency first. If finals cannot be processed safely, stop visibly with the recoverable transcript. Never silently discard a final.
+- [ ] On stop, freeze the last timestamp, close input, flush the pending tail once, wait for the writer and invalidate the session. On cancellation, discard pending work. Ignore results from an earlier session after restart.
+- [ ] With Boost off, never open the microphone. With Boost on and the device unavailable, switch to camera-only output and show the reason. Clear audio buffers at session end.
+
+**Exit test** — Inject a one-second audio delay while feeding the next segment. Sampling must continue. Finishing, cancelling and immediately starting again must never deliver an old result to the new field.

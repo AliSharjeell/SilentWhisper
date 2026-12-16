@@ -50,7 +50,8 @@ Work in the order below. Each stage should produce a runnable test and a small, 
 
 ### 1. Establish a live baseline
 
-- [ ] Add a deterministic replay harness around [live.py](../lipreader/live.py), [stream.py](../lipreader/stream.py), [worker.py](../lipreader/worker.py) and [dictation.py](../lipreader/dictation.py). Inject a clock, timestamped observations, optional synchronized PCM and a recording writer. Run it against the v2.0.0 behavior before changing decoding.
+- [ ] Add a deterministic replay harness around [live.py](../lipreader/live.py), [stream.py](../lipreader/stream.py), [worker.py](../lipreader/worker.py) and [dictation.py](../lipreader/dictation.py). Inject a clock, timestamped observations, optional synchronized PCM and a recording writer. The current video replay skips microphone capture. Feed saved PCM explicitly and assert that paired cases reach the audio branch.
+- [ ] Replay each labeled turn three ways. Use human-marked phrase boundaries first, automatic segmentation on the same observations second, then the complete desktop path. The first comparison isolates words lost at onset, pause and cut. The second catches scheduling, personalization and writing errors. Score the concatenated turn once, including any missing first or last words.
 - [ ] Give each session, segment and window a sequence number. Trace sample range, window ownership, draft/final flag, queue delay, decoder chosen, reason for fallback, processing times and last successful editor write. Keep traces opt-in and omit transcripts, frames, audio, window titles and field contents.
 - [ ] Separate deterministic replay from wall-clock profiling. Use the former for output correctness and the latter for CPU load, queue growth and deadlines. Keep [the clip benchmark](../training/benchmark_sw2.py) as an independent encoder and decoder check.
 - [ ] Freeze a manifest of evaluation IDs, model hashes, code revision, device settings, scorer version and test hardware. Use the same manifest on both sides of a comparison.
@@ -62,11 +63,19 @@ Work in the order below. Each stage should produce a runnable test and a small, 
 The [lab](../lipreader/lab.py) resets its sampling deadline from the current frame. [Live sampling](../lipreader/video.py) uses a uniform clock. Saved frame counts and approximate audio durations suggest that some long lab clips had only 16–20 samples per second. Timestamp new captures to verify this estimate.
 
 - [ ] Timestamp source frames on a monotonic clock before tracking. Reuse the live sampler in the lab. Record source rate, selected sample times, duplicate frames, missing observations and discontinuities independently.
-- [ ] Map audio block sample indices to the same timeline. Account for resampling to 16 kHz and device latency. Keep an explicit validity mask for gaps. Freeze audio for the exact window interval, including overlap, before queuing inference.
+- [ ] Anchor microphone blocks to their device capture times, map them onto the video clock and flag overflows. Use a continuous anti-aliased converter for 44.1 or 48 kHz input to 16 kHz. Carry filter state and fractional sample position across callbacks. Compensate for filter delay. Retain a validity mask for gaps and freeze the exact audio interval for each window, including overlap.
+- [ ] Test the [audio callback](../lipreader/faint_whisper.py) with a one-second 12 kHz sine at 48 kHz, peak 0.005, in twenty 50 ms blocks. The v2 callback produced a 3,980 Hz peak and triggered the activity check. This measures aliasing and activity only. Require suppression of the false peak, no activation on that fixture and preservation of in-band speech. Compare irregular blocks against one-shot conversion.
 - [ ] Keep the existing tracking-loss and camera-stall reset behavior explicit. Mark a gap across a stalled camera rather than stretching the last mouth image over it. Never invent missing speech.
 - [ ] Store timing metadata only for intentional lab recordings. Keep older recordings readable and flag approximate timing. Exclude those clips from strict synchronization tests.
 
-**Exit test** — Replay 24, 30 and 60 fps sources with jitter, delayed audio and a stall. For a continuous synthetic 10-second source, expect 250 model samples within one sample of endpoint rounding. Verify that a known audiovisual marker stays within one 40 ms model tick after alignment.
+**Exit test** — Replay 24, 30 and 60 fps sources with jitter, delayed audio and a stall. For a continuous synthetic 10-second source, expect 250 model samples within one sample of endpoint rounding. Verify that a known audiovisual marker stays within one 40 ms model tick after alignment. Measure device offset with a generated marker because lips can move before sound.
+
+#### Unblock long training sessions
+
+The [lab](../lipreader/lab.py) currently submits a whole take to a [500-frame reader](../lipreader/model.py) and keeps at most the last 25 seconds of audio. At 25 Hz the visual limit is 20 seconds. The [whisper feature extractor](../lipreader/faint_whisper.py) takes at most 30 seconds per call. Simply raising one limit could pair the beginning of a video with the end of its audio.
+
+- [ ] In intentional lab recordings, retain synchronized chunks with absolute times and stream them through the same bounded decoder as live use. Keep original session IDs, labels, and chunk ownership. Flag missing coverage before export. Exclude partial pairs from fusion training.
+- [ ] Test just below and above 20, 25 and 30 seconds, then a full minute. Require all first, middle and final markers to appear once in order. A continuous 60-second fixture spans 1,500 visual ticks and 960,000 mono audio samples at 16 kHz, counting each owned interval once. Keep ordinary dictation in memory.
 
 ### 3. Move whisper inference off the camera loop
 
@@ -89,13 +98,15 @@ Keep the overlap. It gives the decoder context for words crossing a boundary. Re
 | Second window | [112, 272) | [136, 248) |
 | Stop at frame 300 | [224, 300) | [248, 300) |
 
-- [ ] Carry absolute sample offsets alongside the existing local `start` and `stop`. Separate a window ready for decoding from the end of an utterance. Feed the complete window to the hybrid decoder and apply ownership after alignment.
-- [ ] Align candidate token sequences to the CTC frame probabilities with monotonic forced alignment. Map subwords to words and use the first aligned piece for ownership, matching the existing CTC convention. Measure unmatched words and alignment confidence.
+- [ ] Carry absolute sample offsets alongside the existing local `start` and `stop`. Track the original time even for missing observations. Separate a window ready for decoding from the end of an utterance. Feed the complete window to the hybrid decoder and apply ownership after alignment.
+- [ ] Preserve token IDs and component scores from [Hypothesis](../lipreader/attention.py) through [Reader.decode_hybrid](../lipreader/model.py), which currently returns only text and a score. Align the original token sequence to CTC frames with a monotonic path. Exclude control tokens, require a blank between adjacent identical pieces and reconstruct word boundaries from the original pieces. Use the first aligned piece for ownership. Record impossible paths and low confidence.
 - [ ] Keep the most recent boundary tentative until the next window confirms its timing. Match by time and token sequence so an intentional “very very” survives. Commit only the stable prefix. On pause or stop, resolve the remaining tail once, even when only a few new frames arrived.
 - [ ] If alignment fails, keep timestamped CTC for the disputed interval and record why. Preserve stronger decoding on the rest of the segment. Do not splice unaligned audio text into an overlap.
 - [ ] Extend [Paragraph](../lipreader/dictation.py) to represent a committed prefix plus a replaceable tail. Only committed text enters rolling language context. Publish the same revision to the notch and [field writer](../lipreader/bridge.py).
 
 **Exit test** — Use synthetic tokens before, on and after every cut. Verify exact coverage with repeated words, an identifier split across frames, a final partial window, a pause at the cut and a tracking reset. Count both duplicated and dropped words.
+
+**Separate test for long prompts.** Compare the fixed 160-frame cut with an earlier cut at a reliable pause inside a bounded search region. Keep a hard deadline for uninterrupted speech. On already synchronized development takes, compare both against manually segmented phrases using the same weights. Break out first-word loss, missing suffixes, early end tokens and output limits. Retry a suspect truncated region with shorter aligned windows only if the measured gain fits the latency budget.
 
 ### 5. Decide when a revision helps
 

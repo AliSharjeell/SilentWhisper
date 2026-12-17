@@ -217,6 +217,37 @@ fn updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+// Only touch installers in this app's private download cache. Keep later versions
+// available for retry if the last install failed or was cancelled.
+fn obsolete_setup(name: &str, current: &str) -> bool {
+    let name = name.strip_suffix(".part").unwrap_or(name);
+    let Some(version) = name
+        .strip_prefix("Silent.Whisper_")
+        .or_else(|| name.strip_prefix("Silent_Whisper_"))
+        .and_then(|s| s.strip_suffix("_x64-setup.exe"))
+    else {
+        return false;
+    };
+    let Some((major, minor, patch, false)) = parse_version(version) else {
+        return false;
+    };
+    version == format!("{major}.{minor}.{patch}")
+        && (version == current || is_newer(current, version))
+}
+
+fn clean_downloads(app: &AppHandle) {
+    let Ok(dir) = updates_dir(app) else { return };
+    let Ok(files) = fs::read_dir(dir) else { return };
+    let current = app.package_info().version.to_string();
+    for entry in files.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && obsolete_setup(&entry.file_name().to_string_lossy(), &current)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn http_client(version: &str) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .user_agent(format!("SilentWhisper/{version}"))
@@ -540,6 +571,7 @@ fn spawn_installer_and_exit(app: &AppHandle, installer: &Path) -> Result<(), Str
 pub fn spawn(app: AppHandle) {
     thread::spawn(move || {
         thread::sleep(INITIAL_CHECK_DELAY);
+        clean_downloads(&app);
         loop {
             check_internal(&app);
             thread::sleep(CHECK_INTERVAL);
@@ -613,6 +645,28 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_is_limited_to_completed_or_older_versions() {
+        let current = "3.0.1";
+        assert!(obsolete_setup(
+            "Silent.Whisper_2.0.0_x64-setup.exe",
+            current
+        ));
+        assert!(obsolete_setup(
+            "Silent_Whisper_3.0.1_x64-setup.exe.part",
+            current
+        ));
+        for keep in [
+            "Silent.Whisper_3.0.2_x64-setup.exe",
+            "Silent.Whisper_2.0.0.extra_x64-setup.exe",
+            "webcam-to-text.exe",
+            "settings.json",
+            "uninstall.exe",
+        ] {
+            assert!(!obsolete_setup(keep, current));
+        }
+    }
 
     #[test]
     fn compares_semver_versions() {

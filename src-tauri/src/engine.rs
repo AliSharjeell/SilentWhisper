@@ -553,6 +553,8 @@ fn receive(app: &AppHandle, event: Value) {
             }
             Some("done" | "offline") => {
                 if event["type"] == "offline" {
+                    engine.downloading = false;
+                    engine.model_download = None;
                     engine.ready = false;
                     engine.loaded = false;
                     engine.loading = false;

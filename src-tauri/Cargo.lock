@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "webcam-to-text"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "reqwest",
  "serde",

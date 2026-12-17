@@ -35,12 +35,12 @@ MODULES = [
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--study", choices=["rank", "adapt", "sealed"])
+    parser.add_argument("--study", choices=["rank", "smoke", "adapt", "sealed"])
     args = parser.parse_args()
     paths = [f"lipreader/{name}.py" for name in MODULES]
     paths.extend(["training/__init__.py", "training/v4_contracts.py", "training/v4_eval.py"])
     if args.study:
-        paths.extend(["training/sw4_study.py", "lipreader/v4_prompts.py"])
+        paths.extend(["training/sw4_study.py", "training/sw4_adapter.py", "lipreader/v4_prompts.py"])
     sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
     for path, source in sources.items():
         for node in ast.walk(ast.parse(source)):

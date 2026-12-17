@@ -104,6 +104,29 @@ def run(study, reader, english, fetch, sets, api, digest, revision):
                 raise ValueError("Cohort mismatch")
             report[name] = compare(rows, reader, english, POLICIES)
             print(name, report[name], flush=True)
+    elif study == "smoke":
+        import numpy as np
+
+        from training.sw4_adapter import VisualResidual, train
+
+        rng = np.random.default_rng(123)
+        rows = [
+            {
+                "split": "synthetic",
+                "reference": t,
+                "crops": rng.integers(20, 220, (40, 88, 88), dtype=np.uint8),
+            }
+            for t in ["please help", "send it", "hello there", "close the window"]
+        ]
+        down, up = train(rows, reader, smoke=True)
+        _, scores = VisualResidual(reader, (down, up)).predict_features(rows[0]["crops"])
+        if (
+            not np.isfinite(scores).all()
+            or not np.any(up)
+            or not np.allclose(np.exp(scores).sum(1), 1, atol=1e-4)
+        ):
+            raise ValueError("Invalid adapter outputs")
+        report["smoke"] = {"parameters": int(down.size + up.size), "synthetic": True}
     else:
         raise ValueError("Study unavailable")
     Path("/kaggle/working/study.json").write_text(json.dumps(report, indent=2))

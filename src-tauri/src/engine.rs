@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -76,31 +77,35 @@ pub type Shared = Mutex<Engine>;
 
 fn locate(app: &AppHandle) -> Result<RuntimePaths, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    if let Some(repo) = exe
-        .ancestors()
-        .find(|dir| dir.join("lipreader/bridge.py").is_file())
-    {
-        let root = repo.to_path_buf();
-        return Ok(RuntimePaths {
-            code_dir: root.clone(),
-            data_dir: root.clone(),
-            models_dir: root.join("models"),
-            venv_dir: root.join(".venv"),
-        });
-    }
     let res = app
         .path()
         .resource_dir()
         .map_err(|e| format!("Resource folder missing: {e}"))?;
+    // Installed releases must never import from an enclosing source checkout.
+    let bundled = res.join("_up_");
+    if !res.join("uninstall.exe").is_file() {
+        if let Some(repo) = exe
+            .ancestors()
+            .find(|dir| dir.join("lipreader/bridge.py").is_file())
+        {
+            let root = repo.to_path_buf();
+            return Ok(RuntimePaths {
+                code_dir: root.clone(),
+                data_dir: root.clone(),
+                models_dir: root.join("models"),
+                venv_dir: root.join(".venv"),
+            });
+        }
+    }
     let data = app
         .path()
         .app_local_data_dir()
         .map_err(|e| format!("App data folder unavailable: {e}"))?;
     // Tauri flattens "../lipreader/*" resources under "_up_/lipreader" or "lipreader"
-    let code_dir = if res.join("lipreader/bridge.py").is_file() {
+    let code_dir = if bundled.join("lipreader/bridge.py").is_file() {
+        bundled
+    } else if res.join("lipreader/bridge.py").is_file() {
         res
-    } else if res.join("_up_/lipreader/bridge.py").is_file() {
-        res.join("_up_")
     } else {
         return Err("Silent Whisper runtime files are missing. Reinstall the app.".into());
     };
@@ -177,6 +182,22 @@ fn install_uv(data_dir: &Path) -> Result<PathBuf, String> {
     })
 }
 
+fn runtime_digest(paths: &RuntimePaths) -> Result<String, String> {
+    let lock = fs::read(paths.code_dir.join("uv.lock"))
+        .map_err(|e| format!("Missing runtime manifest. Run setup again: {e}"))?;
+    Ok(format!("{:x}", Sha256::digest(lock)))
+}
+
+fn runtime_current(paths: &RuntimePaths) -> bool {
+    if !paths.venv_dir.join("Scripts/python.exe").is_file() {
+        return false;
+    }
+    // A source checkout owns its own Python environment.
+    paths.code_dir == paths.data_dir || runtime_digest(paths).is_ok_and(|digest| {
+        fs::read_to_string(paths.venv_dir.join(".sw-runtime")).is_ok_and(|saved| saved == digest)
+    })
+}
+
 fn sync_python(
     app: &AppHandle,
     uv_exe: &Path,
@@ -184,6 +205,7 @@ fn sync_python(
     est_bytes: u64,
 ) -> Result<(), String> {
     let _ = fs::create_dir_all(&paths.data_dir);
+    let digest = runtime_digest(paths)?;
     let mut child = Command::new(uv_exe)
         .args([
             "sync",
@@ -242,7 +264,8 @@ fn sync_python(
 
     let status = child.wait().map_err(|e| format!("uv sync failed: {e}"))?;
     if status.success() && paths.venv_dir.join("Scripts/python.exe").is_file() {
-        Ok(())
+        fs::write(paths.venv_dir.join(".sw-runtime"), digest)
+            .map_err(|e| format!("Could not record runtime setup: {e}"))
     } else if last_err.is_empty() {
         Err("Local Python runtime setup failed. Check your connection and click Retry.".into())
     } else {
@@ -628,8 +651,7 @@ pub fn begin_install(app: AppHandle, model_id: Option<String>) -> Result<(), Str
     };
     let est_bytes = estimated_model_bytes(&chosen);
     let paths = locate(&app)?;
-    let python = paths.venv_dir.join("Scripts/python.exe");
-    if python.is_file() {
+    if runtime_current(&paths) {
         {
             let shared = app.state::<Shared>();
             let mut engine = shared.lock().unwrap();
@@ -646,7 +668,11 @@ pub fn begin_install(app: AppHandle, model_id: Option<String>) -> Result<(), Str
         return Ok(());
     }
 
-    // Fresh installer PC: auto-install uv if missing, sync Python 3.12 + deps, then pull models.
+    setup_runtime(app, paths, Some(chosen), est_bytes);
+    Ok(())
+}
+
+fn setup_runtime(app: AppHandle, paths: RuntimePaths, model: Option<String>, est_bytes: u64) {
     thread::spawn(move || {
         let uv_exe = match find_uv(&paths.data_dir) {
             Some(found) => found,
@@ -696,23 +722,10 @@ pub fn begin_install(app: AppHandle, model_id: Option<String>) -> Result<(), Str
             return;
         }
 
-        receive(
-            &app,
-            json!({
-                "type": "download",
-                "stage": "models",
-                "file": "Connecting to HuggingFace…",
-                "done": 0,
-                "total": est_bytes,
-                "pct": 0,
-                "speedBps": 0
-            }),
-        );
-        if let Err(message) = spawn_bridge(&app, &paths, Some(&chosen)) {
+        if let Err(message) = spawn_bridge(&app, &paths, model.as_deref()) {
             receive(&app, json!({"type":"offline","message":message}));
         }
     });
-    Ok(())
 }
 
 pub fn launch(app: AppHandle) {
@@ -730,6 +743,11 @@ pub fn launch(app: AppHandle) {
                         "repo": HF_REPO
                     }),
                 );
+                return;
+            }
+            if !runtime_current(&paths) {
+                // Upgrade dependencies in place. Let the bridge discover existing models.
+                setup_runtime(app, paths, None, 0);
                 return;
             }
             if let Err(message) = spawn_bridge(&app, &paths, None) {

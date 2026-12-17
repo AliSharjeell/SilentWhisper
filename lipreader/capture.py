@@ -16,8 +16,8 @@ from PIL import ImageGrab
 
 from .model import FPS
 
-MAX_WIDTH = 1920
-MAX_HEIGHT = 1080
+MAX_WIDTH = 1280
+MAX_HEIGHT = 720
 TARGET_FPS = 30.0
 log = logging.getLogger(__name__)
 PW_RENDERFULLCONTENT = 2

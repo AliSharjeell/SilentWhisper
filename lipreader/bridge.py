@@ -361,10 +361,10 @@ class Session:
             return
         if not self.next_frame:
             emit("tracking")
-        self.next_frame = now + 0.035
+        self.next_frame = now + 0.04
         height, width = frame.shape[:2]
-        target = frame if width <= 768 else cv2.resize(frame, (768, round(768 * height / width)))
-        ok, jpg = cv2.imencode(".jpg", target, [cv2.IMWRITE_JPEG_QUALITY, 72])
+        target = frame if width <= 640 else cv2.resize(frame, (640, round(640 * height / width)))
+        ok, jpg = cv2.imencode(".jpg", target, [cv2.IMWRITE_JPEG_QUALITY, 68])
         if ok:
             center = [mouth.center[0] / width, mouth.center[1] / height] if mouth else None
             emit(

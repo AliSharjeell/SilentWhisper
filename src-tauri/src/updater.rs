@@ -585,6 +585,17 @@ pub fn update_status(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
+pub fn open_update_page() -> Result<(), String> {
+    // Keep the manual recovery URL fixed, independent of webview input or release notes.
+    let windows = std::env::var_os("SystemRoot").ok_or("Windows folder unavailable")?;
+    Command::new(PathBuf::from(windows).join("explorer.exe"))
+        .arg(format!("{GITHUB_RELEASES_PAGE}/latest"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open GitHub Releases: {e}"))
+}
+
+#[tauri::command]
 pub fn check_for_updates(app: AppHandle) -> Result<(), String> {
     thread::spawn(move || {
         check_internal(&app);

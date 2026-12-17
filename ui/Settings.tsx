@@ -211,8 +211,11 @@ export function Settings({session:s}: {session:Session}) {
 
     <h2>Updates</h2>
     <div className="group">
-      <Row icon={<Sparkles/>} label="Silent Whisper updates" hint={updateHint}>
+      <Row icon={<Sparkles/>} label="Silent Whisper updates" hint={u.error || updateHint}>
         <div className="update-row-actions">
+          {u.error && !hasUpdate && !updateBusy && (
+            <button className="update-later" onClick={s.openUpdatePage}>GitHub Releases</button>
+          )}
           {hasUpdate && (
             <Button
               icon={u.readyToInstall ? <RefreshCw size={15}/> : <Download size={15}/>}

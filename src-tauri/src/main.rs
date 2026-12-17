@@ -219,6 +219,7 @@ fn main() {
             delete_model,
             list_devices,
             updater::update_status,
+            updater::open_update_page,
             updater::check_for_updates,
             updater::install_update,
             correct,

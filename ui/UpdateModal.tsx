@@ -121,6 +121,9 @@ export function UpdateModal({ session: s }: { session: Session }) {
         )}
 
         <footer className="update-actions">
+          {u.error && !busy && (
+            <button className="update-later" onClick={s.openUpdatePage}>GitHub Releases</button>
+          )}
           <button
             className="update-later"
             disabled={installing}

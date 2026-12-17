@@ -757,3 +757,46 @@ pub fn launch(app: AppHandle) {
         Err(message) => receive(&app, json!({"type":"offline","message":message})),
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_python_needs_sync_once_per_installed_lock() {
+        let root = std::env::temp_dir().join(format!("sw-runtime-{}", std::process::id()));
+        let paths = RuntimePaths {
+            code_dir: root.join("_up_"),
+            venv_dir: root.join(".venv"),
+            models_dir: root.join("models"),
+            data_dir: root.clone(),
+        };
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&paths.code_dir).unwrap();
+        fs::create_dir_all(paths.venv_dir.join("Scripts")).unwrap();
+        let python = paths.venv_dir.join("Scripts/python.exe");
+        let lock = paths.code_dir.join("uv.lock");
+        fs::write(&python, b"stub").unwrap();
+        fs::write(&lock, b"previous").unwrap();
+        assert!(!runtime_current(&paths));
+        fs::write(paths.venv_dir.join(".sw-runtime"), runtime_digest(&paths).unwrap()).unwrap();
+        assert!(runtime_current(&paths));
+        fs::write(&lock, b"updated").unwrap();
+        assert!(!runtime_current(&paths));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn updates_wait_for_dictation_and_downloads() {
+        let mut engine = Engine::default();
+        assert!(!engine.update_blocked());
+        engine.mode = "live".into();
+        assert!(engine.update_blocked());
+        engine.mode.clear();
+        engine.downloading = true;
+        assert!(engine.update_blocked());
+        engine.downloading = false;
+        engine.model_download = Some(json!({}));
+        assert!(engine.update_blocked());
+    }
+}

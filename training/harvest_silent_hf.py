@@ -26,6 +26,7 @@ from lipreader.assets import ROOT
 from lipreader.model import FPS
 from lipreader.video import UniformSampler
 from lipreader.vision import Tracker
+from training.v4_contracts import content_hash
 
 DATA = ROOT / ".local" / "unseen_silent"
 HF_UNSEEN_DATASET = "alisharjeell/silent-whisper-v2-unseen-web"
@@ -140,12 +141,18 @@ def harvest_stormhacks(tracker: Tracker) -> list[tuple[str, np.ndarray, str, dic
         key = f"storm_{Path(vf).stem}"
         meta = {
             "prompt_id": key,
+            "prompt_family": key,
             "session_key": f"storm_{spk}",
             "speaker": spk,
+            "speaker_id": f"storm_{spk}",
+            "session_id": f"storm_{spk}_s1",
+            "camera_id": f"storm_{spk}_cam",
+            "mode": "silent",
             "split": "silent_test" if spk == "p3" else "silent_train",
             "lang": "en",
             "fps": FPS,
             "source": "stormhacks_silent",
+            "source_hash": content_hash(arr),
         }
         out.append((key, arr, text, meta))
         if i % 40 == 0:
@@ -173,12 +180,18 @@ def harvest_confusable(tracker: Tracker) -> list[tuple[str, np.ndarray, str, dic
         key = f"conf_{folder}"
         meta = {
             "prompt_id": key,
+            "prompt_family": key,
             "session_key": "confusable_100",
             "speaker": "confusable_1",
+            "speaker_id": "confusable_1",
+            "session_id": "confusable_1_s1",
+            "camera_id": "confusable_1_cam",
+            "mode": "silent",
             "split": "silent_train",
             "lang": "en",
             "fps": FPS,
             "source": "confusable_100",
+            "source_hash": content_hash(arr),
         }
         out.append((key, arr, text, meta))
         if i % 25 == 0:

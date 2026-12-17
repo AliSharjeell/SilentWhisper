@@ -66,7 +66,7 @@ def _dpi_aware() -> None:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:  # noqa: BLE001
-            pass
+            return
 
 
 def _monitors() -> list[dict]:
@@ -232,7 +232,7 @@ def monitor_frames(monitor_id: str, stop: Event):
         stamp = perf_counter()
         try:
             frame = _downscale(_grab(bbox))
-        except Exception as exc:  # noqa: BLE001 - surface capture errors to the app
+        except Exception as exc:
             raise RuntimeError(f"Screen capture failed: {exc}") from exc
         if first is None:
             first = stamp
@@ -262,7 +262,7 @@ def window_frames(window_id: int, stop: Event):
         if frame is None:
             try:
                 frame = _grab(rect)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 raise RuntimeError(f"Window capture failed: {exc}") from exc
         frame = _downscale(frame)
         if first is None:

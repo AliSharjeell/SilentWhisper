@@ -17,6 +17,10 @@ use tauri::{
 use tauri_plugin_global_shortcut::ShortcutState;
 use windows_sys::Win32::{
     Foundation::RECT,
+    UI::Controls::Dialogs::{
+        GetOpenFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
+        OFN_PATHMUSTEXIST,
+    },
     UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowRect, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE,
     },
@@ -84,6 +88,55 @@ fn list_devices(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_capture_sources(app: AppHandle) -> Result<(), String> {
+    app.state::<Shared>().lock().unwrap().request_capture_sources()
+}
+
+#[tauri::command]
+fn pick_video(app: AppHandle) -> Result<Option<String>, String> {
+    let mut buffer = vec![0u16; 32768];
+    let filter: Vec<u16> = "Video files\0*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.wmv\0All files\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "Choose a video\0".encode_utf16().collect();
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|window| window.hwnd().ok())
+        .map(|hwnd| hwnd.0 as isize)
+        .unwrap_or(0);
+    let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.lpstrFile = buffer.as_mut_ptr();
+    dialog.nMaxFile = buffer.len() as u32;
+    dialog.lpstrTitle = title.as_ptr();
+    dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    let picked = unsafe { GetOpenFileNameW(&mut dialog) };
+    if picked == 0 {
+        return Ok(None);
+    }
+    let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    Ok(Some(String::from_utf16_lossy(&buffer[..length])))
+}
+
+#[tauri::command]
+fn start_video(app: AppHandle, source: Value) -> Result<(), String> {
+    let prefs = app.state::<Mutex<Settings>>().lock().unwrap().clone();
+    {
+        let shared = app.state::<Shared>();
+        let mut engine = shared.lock().unwrap();
+        engine.start("video", 0, &prefs, source)?;
+        broadcast(
+            &app,
+            json!({"type":"started","mode":"video","shortcut":prefs.shortcut}),
+        );
+    }
+    hide_notch(&app);
+    Ok(())
+}
+
+#[tauri::command]
 fn correct(app: AppHandle, text: String) -> Result<(), String> {
     app.state::<Shared>().lock().unwrap().correct(&text)
 }
@@ -100,7 +153,7 @@ fn begin(app: &AppHandle, mode: &str, hwnd: isize) -> Result<(), String> {
     {
         let shared = app.state::<Shared>();
         let mut engine = shared.lock().unwrap();
-        engine.start(mode, hwnd, &prefs)?;
+        engine.start(mode, hwnd, &prefs, json!({}))?;
         broadcast(
             app,
             json!({"type":"started","mode":mode,"shortcut":prefs.shortcut}),
@@ -218,6 +271,9 @@ fn main() {
             select_model,
             delete_model,
             list_devices,
+            list_capture_sources,
+            pick_video,
+            start_video,
             updater::update_status,
             updater::open_update_page,
             updater::check_for_updates,
@@ -236,7 +292,7 @@ fn main() {
                 if matches!(event, WindowEvent::CloseRequested { .. }) {
                     let app = window.app_handle();
                     let mode = app.state::<Shared>().lock().unwrap().mode.clone();
-                    if matches!(mode.as_str(), "test" | "replay") {
+                    if matches!(mode.as_str(), "test" | "replay" | "video") {
                         let _ = stop(app.clone());
                     }
                 }

@@ -253,7 +253,7 @@ def _dxcam_frames(camera, stop: Event):
     first = None
     try:
         while not stop.is_set():
-            frame = camera.get_latest_frame(copy=True)
+            frame = camera.get_latest_frame(copy=False)
             if frame is None:
                 if stop.wait(0.005):
                     return
@@ -275,7 +275,7 @@ def _resize(frame: np.ndarray) -> np.ndarray:
     if scale >= 1.0:
         return frame
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
-    return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    return cv2.resize(frame, size, interpolation=cv2.INTER_LINEAR)
 
 
 def _grab(bbox: tuple[int, int, int, int] | None) -> np.ndarray:
@@ -462,7 +462,7 @@ def _window_dxcam_frames(hwnd: int, stop: Event):
                     raise RuntimeError("Window capture is unavailable.")
                 camera.start(target_fps=int(TARGET_FPS), video_mode=True)
                 cameras[monitor["id"]] = camera
-            frame = camera.get_latest_frame(copy=True)
+            frame = camera.get_latest_frame(copy=False)
             if frame is None:
                 if stop.wait(0.005):
                     return

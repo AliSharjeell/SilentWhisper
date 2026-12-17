@@ -102,8 +102,8 @@ fn pick_video(app: AppHandle) -> Result<Option<String>, String> {
     let owner = app
         .get_webview_window("main")
         .and_then(|window| window.hwnd().ok())
-        .map(|hwnd| hwnd.0 as isize)
-        .unwrap_or(0);
+        .map(|hwnd| hwnd.0 as *mut std::ffi::c_void)
+        .unwrap_or(std::ptr::null_mut());
     let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     dialog.hwndOwner = owner;

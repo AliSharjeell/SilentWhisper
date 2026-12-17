@@ -1,0 +1,15 @@
+{
+  "id": "alisharjeell/sw4-visual-exp3-shofo-full-unfreeze",
+  "title": "SW4 Visual Exp3 Shofo Full Unfreeze",
+  "code_file": "train_sw4_exp3.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["alisharjeell/sw2-hf-auth"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

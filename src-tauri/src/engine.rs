@@ -251,6 +251,10 @@ fn sync_python(
 }
 
 impl Engine {
+    pub fn update_blocked(&self) -> bool {
+        !self.mode.is_empty() || self.stopping || self.downloading || self.model_download.is_some()
+    }
+
     pub fn info(&self) -> Value {
         let mid = if self.model_id.is_empty() {
             "sw3-pro"

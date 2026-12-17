@@ -1,5 +1,6 @@
 """Build a private CPU-only Kaggle script with the current, allowlisted visual runtime."""
 
+import argparse
 import ast
 import hashlib
 import json
@@ -33,8 +34,13 @@ MODULES = [
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--study", choices=["rank", "adapt", "sealed"])
+    args = parser.parse_args()
     paths = [f"lipreader/{name}.py" for name in MODULES]
     paths.extend(["training/__init__.py", "training/v4_contracts.py", "training/v4_eval.py"])
+    if args.study:
+        paths.extend(["training/sw4_study.py", "lipreader/v4_prompts.py"])
     sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
     for path, source in sources.items():
         for node in ast.walk(ast.parse(source)):
@@ -49,9 +55,11 @@ def main():
     code = template.replace("SOURCES = {}", f"SOURCES = {sources!r}").replace(
         "BUILD_ID = None", f"BUILD_ID = {digest!r}"
     )
+    code = code.replace("STUDY = None", f"STUDY = {args.study!r}")
     compile(code, "evaluate.py", "exec")
-    DEST.mkdir(parents=True, exist_ok=True)
-    (DEST / "evaluate.py").write_text(code, encoding="utf-8")
+    dest = DEST.with_name("sw4_" + args.study) if args.study else DEST
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "evaluate.py").write_text(code, encoding="utf-8")
     metadata = {
         "id": "alisharjeell/sw4-camera-only-cpu-eval",
         "title": "SW4 Camera Only CPU Eval",
@@ -67,8 +75,10 @@ def main():
         "kernel_sources": [],
         "model_sources": [],
     }
-    (DEST / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-    print(f"Prepared CPU replay {digest[:12]} at {DEST}")
+    if args.study:
+        metadata.update(id="alisharjeell/sw4-exp2-" + args.study, title="SW4 Exp2 " + args.study)
+    (dest / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    print(f"Prepared CPU replay {digest[:12]} at {dest}")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 SOURCES = {}
 BUILD_ID = None
+STUDY = None
 OWNER = "alisharjeell/"
 CHECKPOINTS = OWNER + "silent-whisper-v4-checkpoints"
 V3 = "8f6470de5c30bda13b1f3fe28d9b89a022bda71a"
@@ -114,6 +115,17 @@ def replay(tmp):
     ]:
         (shared / name).symlink_to(fetch(OWNER + "SilentWhisper3", name, V3))
     english = English(directory=shared, threads=2)
+    if STUDY:
+        from training.sw4_study import run
+
+        for part in ("encoder_ctc", "decoder_attn"):
+            path = fetch(CHECKPOINTS, f"exp2_unfreeze_shofo250/best/sw4_{part}.int8.onnx", EXP2)
+            (shared / f"sw3_{part}.int8.onnx").symlink_to(path)
+        reader = Reader(threads=2, directory=shared, model_id="sw3-pro")
+        if reader.attention is None:
+            raise RuntimeError("Missing visual decoder")
+        run(STUDY, reader, english, fetch, SETS, api, BUILD_ID, EXP2)
+        return
     cohorts = {}
     loaders = {
         "p3": ev.load_p3_cohort,
@@ -200,6 +212,7 @@ if __name__ == "__main__":
             "-q",
             "onnxruntime>=1.21,<2",
             "tokenizers",
+            "sentencepiece",
             "huggingface_hub",
         ],
         check=True,

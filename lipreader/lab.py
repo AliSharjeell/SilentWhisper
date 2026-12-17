@@ -21,12 +21,13 @@ import webbrowser
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
-from .assets import ROOT
+from .assets import DEFAULT_MODEL_ID, MODEL_IDS, ROOT, model_display_name, normalize_model_id
 from .devices import list_devices
 from .faint_whisper import (
     SAMPLE_RATE,
@@ -37,6 +38,13 @@ from .faint_whisper import (
 from .language import English
 from .model import FPS, MAX_FRAMES, Reader, decode
 from .stream import Segmenter, Window
+from .v4_prompts import (
+    V4_MODE_GAP_PROMPTS,
+    V4_PACK_META,
+    V4_SESSION_A_PROMPTS,
+    V4_SESSION_B_PROMPTS,
+    V4_SESSION_C_PROMPTS,
+)
 from .video import UniformSampler
 from .vision import Tracker
 
@@ -211,6 +219,17 @@ PROMPT_PACKS: dict[int, list[dict[str, Any]]] = {
     1: DEFAULT_PROMPTS,
     2: PACK2_PROMPTS,
     3: PACK3_PROMPTS,
+    4: V4_SESSION_A_PROMPTS,
+    5: V4_SESSION_B_PROMPTS,
+    6: V4_SESSION_C_PROMPTS,
+    7: V4_MODE_GAP_PROMPTS,
+}
+
+PACK_LABELS: dict[int, str] = {
+    1: "Pack 1 · Legacy Short/Natural (20)",
+    2: "Pack 2 · Legacy Chat/Work (25)",
+    3: "Pack 3 · Legacy Dev 2-Liners (5)",
+    **{k: f"Pack {k} · {v['name']}" for k, v in V4_PACK_META.items()},
 }
 
 
@@ -284,29 +303,50 @@ def _save_crop_strip(crops: np.ndarray, dest) -> str:
 
 
 class LabEngine:
-    """Thread-safe webcam capture, multi-take recording, and SW 2 diagnostic engine."""
+    """Thread-safe webcam capture, multi-take recording, and SW 3/4 diagnostic engine."""
 
-    def __init__(self, camera_index: int = 0, faint_whisper: bool = False, microphone: str = "", pack: int = 1):
+    def __init__(
+        self,
+        camera_index: int = 0,
+        faint_whisper: bool = False,
+        microphone: str = "",
+        pack: int = 4,
+        model_id: str = DEFAULT_MODEL_ID,
+        speaker_id: str = "personal_1",
+        mic_locked_off: bool = False,
+        models_dir: Path | None = None,
+    ):
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.camera_index = camera_index
-        self.faint_whisper = faint_whisper
+        self.mic_locked_off = bool(mic_locked_off)
+        self.faint_whisper = False if self.mic_locked_off else bool(faint_whisper)
         self.microphone = microphone
-        self.pack = pack if pack in PROMPT_PACKS else 1
+        self.pack = pack if pack in PROMPT_PACKS else 4
+        self.model_id = normalize_model_id(model_id)
+        self.model_name = model_display_name(self.model_id)
+        self.speaker_id = speaker_id.strip() or "personal_1"
         self.show_landmarks = True
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.session_dir = LAB_ROOT / f"session_{ts}"
+        self.session_id = f"session_{ts}_p{self.pack}"
+        self.session_dir = LAB_ROOT / self.session_id
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.latest_report_path = LAB_ROOT / "latest_report.json"
 
-        print("[SFT Lab] Loading Silent Whisper 2 models (Reader + SmolLM2 + Tracker)...", flush=True)
-        self.reader = Reader()
-        self.english = English()
+        print(f"[SFT Lab] Loading {self.model_name} (Reader + SmolLM2 + Tracker)...", flush=True)
+        self.reader = (
+            Reader(directory=models_dir, model_id=self.model_id)
+            if models_dir is not None
+            else Reader(model_id=self.model_id)
+        )
+        self.english = English(directory=models_dir) if models_dir is not None else English()
         self.tracker = Tracker()
-        self.whisper_asr = FaintWhisperASR()
+        self.whisper_asr: FaintWhisperASR | None = (
+            None if self.mic_locked_off else FaintWhisperASR(model_id=self.model_id)
+        )
         self.mic: FaintWhisperMonitor | None = None
-        if self.faint_whisper:
+        if self.faint_whisper and not self.mic_locked_off:
             self._open_mic()
 
         self.latest_jpeg: bytes = b""
@@ -314,10 +354,13 @@ class LabEngine:
         self.motion_energy: float = 0.0
         self.fps: float = 0.0
         self.eye_distance: float = 0.0
+        self.mouth_width_px: float = 0.0
 
         self.recording: bool = False
         self.record_prompt: dict[str, Any] | None = None
         self.record_crops: list[np.ndarray] = []
+        self.record_crops_112: list[np.ndarray] = []
+        self.record_lower_face_64: list[np.ndarray] = []
         self.record_energies: list[float] = []
         self.record_lip_gaps: list[np.ndarray] = []
         self.record_jaw_gaps: list[np.ndarray] = []
@@ -325,6 +368,7 @@ class LabEngine:
         self.record_inner_lips: list[np.ndarray] = []
         self.record_jaw_pts: list[np.ndarray] = []
         self.record_eye_dists: list[float] = []
+        self.record_mouth_widths: list[float] = []
         self.record_sample_times: list[float] = []
         self.record_duplicates: list[bool] = []
         self.record_missing: list[bool] = []
@@ -342,13 +386,13 @@ class LabEngine:
         self.capture_thread = threading.Thread(target=self._capture_loop, name="lab-cam", daemon=True)
         self.capture_thread.start()
         self._save_report()
-        print(f"[SFT Lab] Ready! Saving clips to {self.session_dir}", flush=True)
+        print(f"[SFT Lab] Ready ({self.model_name}, pack={self.pack}, mic_off={self.mic_locked_off})! Saving to {self.session_dir}", flush=True)
 
     def _open_mic(self):
         if self.mic is not None:
             self.mic.close()
             self.mic = None
-        if self.faint_whisper:
+        if self.faint_whisper and not self.mic_locked_off:
             m = FaintWhisperMonitor(max_seconds=LAB_MIC_MAX_SECONDS, device=self.microphone or None)
             if m.start():
                 self.mic = m
@@ -360,6 +404,7 @@ class LabEngine:
         faint_whisper: bool | None = None,
         microphone: str | None = None,
         show_landmarks: bool | None = None,
+        pack: int | None = None,
     ):
         reopen_cam = False
         reopen_mic = False
@@ -367,14 +412,20 @@ class LabEngine:
             if camera is not None and int(camera) != self.camera_index:
                 self.camera_index = int(camera)
                 reopen_cam = True
-            if faint_whisper is not None and bool(faint_whisper) != self.faint_whisper:
+            if (
+                not self.mic_locked_off
+                and faint_whisper is not None
+                and bool(faint_whisper) != self.faint_whisper
+            ):
                 self.faint_whisper = bool(faint_whisper)
                 reopen_mic = True
-            if microphone is not None and str(microphone) != self.microphone:
+            if not self.mic_locked_off and microphone is not None and str(microphone) != self.microphone:
                 self.microphone = str(microphone)
                 reopen_mic = True
             if show_landmarks is not None:
                 self.show_landmarks = bool(show_landmarks)
+            if pack is not None and int(pack) in PROMPT_PACKS and not self.recording:
+                self.pack = int(pack)
         if reopen_cam:
             self._camera_dirty.set()
         if reopen_mic:
@@ -447,7 +498,13 @@ class LabEngine:
                         if self.recording:
                             self.record_discontinuities += 1
                     continue
-                mouth = self.tracker.track(tick.frame)
+                pts = self.tracker.landmarks(tick.frame)
+                mouth = self.tracker.crop(tick.frame, pts) if pts is not None else None
+                mv = (
+                    self.tracker.crop_multiview(tick.frame, pts)
+                    if (self.recording and mouth is not None and pts is not None)
+                    else None
+                )
                 last_mouth = mouth
                 energy = self._compute_energy(mouth) if mouth is not None else 0.0
                 last_energy = energy
@@ -456,9 +513,13 @@ class LabEngine:
                     self.motion_energy = energy
                     self.fps = fps
                     self.eye_distance = mouth.eye_distance if mouth is not None else 0.0
+                    self.mouth_width_px = mouth.mouth_width_px if mouth is not None else 0.0
                     if self.recording:
                         if mouth is not None:
                             self.record_crops.append(mouth.image)
+                            if mv is not None:
+                                self.record_crops_112.append(mv[0])
+                                self.record_lower_face_64.append(mv[1])
                             self.record_energies.append(energy)
                             self.record_lip_gaps.append(mouth.shape.copy())
                             self.record_jaw_gaps.append(
@@ -480,11 +541,16 @@ class LabEngine:
                                 else np.zeros((13, 2), dtype=np.float32)
                             )
                             self.record_eye_dists.append(mouth.eye_distance)
+                            self.record_mouth_widths.append(mouth.mouth_width_px)
                             self.record_sample_times.append(tick.timestamp)
                             self.record_duplicates.append(tick.duplicate)
                             self.record_missing.append(False)
                         elif self.record_crops:
                             self.record_crops.append(self.record_crops[-1])
+                            if self.record_crops_112:
+                                self.record_crops_112.append(self.record_crops_112[-1])
+                            if self.record_lower_face_64:
+                                self.record_lower_face_64.append(self.record_lower_face_64[-1])
                             self.record_energies.append(0.0)
                             self.record_lip_gaps.append(self.record_lip_gaps[-1])
                             self.record_jaw_gaps.append(self.record_jaw_gaps[-1])
@@ -492,6 +558,7 @@ class LabEngine:
                             self.record_inner_lips.append(self.record_inner_lips[-1])
                             self.record_jaw_pts.append(self.record_jaw_pts[-1])
                             self.record_eye_dists.append(self.record_eye_dists[-1])
+                            self.record_mouth_widths.append(self.record_mouth_widths[-1])
                             self.record_sample_times.append(tick.timestamp)
                             self.record_duplicates.append(True)
                             self.record_missing.append(True)
@@ -524,6 +591,8 @@ class LabEngine:
     def start_recording(self, prompt: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             self.record_crops = []
+            self.record_crops_112 = []
+            self.record_lower_face_64 = []
             self.record_energies = []
             self.record_lip_gaps = []
             self.record_jaw_gaps = []
@@ -531,6 +600,7 @@ class LabEngine:
             self.record_inner_lips = []
             self.record_jaw_pts = []
             self.record_eye_dists = []
+            self.record_mouth_widths = []
             self.record_sample_times = []
             self.record_duplicates = []
             self.record_missing = []
@@ -555,6 +625,8 @@ class LabEngine:
                 return {"ok": False, "error": "Not recording"}
             self.recording = False
             crops_list = list(self.record_crops)
+            crops_112_list = list(self.record_crops_112)
+            lower_face_64_list = list(self.record_lower_face_64)
             energies = list(self.record_energies)
             lip_gaps = list(self.record_lip_gaps)
             jaw_gaps = list(self.record_jaw_gaps)
@@ -562,6 +634,7 @@ class LabEngine:
             inner_lips = list(self.record_inner_lips)
             jaw_pts = list(self.record_jaw_pts)
             eye_dists = list(self.record_eye_dists)
+            mouth_widths = list(self.record_mouth_widths)
             sample_times_list = list(self.record_sample_times)
             duplicates_list = list(self.record_duplicates)
             missing_list = list(self.record_missing)
@@ -570,7 +643,7 @@ class LabEngine:
             prompt = dict(self.record_prompt or {"id": "custom", "category": "Custom", "text": ""})
             stopped_at = time.perf_counter()
             duration = max(0.05, stopped_at - self.record_started)
-            use_mic = self.faint_whisper and self.mic is not None
+            use_mic = (not self.mic_locked_off) and self.faint_whisper and self.mic is not None
             mic_ref = self.mic
 
         if len(crops_list) < 4:
@@ -615,7 +688,7 @@ class LabEngine:
             faint_conf = -10.0
             if pcm is not None and pcm.size > 0:
                 acoustics = analyze_whisper_acoustics(pcm)
-                if acoustics.active and self.whisper_asr.available:
+                if acoustics.active and self.whisper_asr is not None and self.whisper_asr.available:
                     faint_text, faint_conf = self.whisper_asr.transcribe(pcm)
                     if faint_text and faint_conf >= -0.85:
                         audio_hints = ((faint_text, faint_conf),)
@@ -651,6 +724,7 @@ class LabEngine:
                 if (
                     acoustics is not None
                     and acoustics.active
+                    and self.whisper_asr is not None
                     and self.whisper_asr.available
                     and ch_pcm is not None
                 ):
@@ -697,6 +771,16 @@ class LabEngine:
         crops_path = self.session_dir / f"{stem}.npy"
         np.save(crops_path, crops)
 
+        crops_112_path = None
+        if len(crops_112_list) == len(crops):
+            crops_112_path = self.session_dir / f"{stem}_112.npy"
+            np.save(crops_112_path, np.stack(crops_112_list))
+
+        lower_face_64_path = None
+        if len(lower_face_64_list) == len(crops):
+            lower_face_64_path = self.session_dir / f"{stem}_face64.npy"
+            np.save(lower_face_64_path, np.stack(lower_face_64_list))
+
         landmarks_path = self.session_dir / f"{stem}_landmarks.npz"
         np.savez_compressed(
             landmarks_path,
@@ -706,6 +790,7 @@ class LabEngine:
             inner_lips=np.stack(inner_lips),
             jaw_points=np.stack(jaw_pts),
             eye_distance=np.asarray(eye_dists, dtype=np.float32),
+            mouth_width_px=np.asarray(mouth_widths, dtype=np.float32),
             energies=np.asarray(energies, dtype=np.float32),
             sample_times=sample_times,
             duplicates=np.asarray(duplicates_list, dtype=bool),
@@ -725,10 +810,19 @@ class LabEngine:
             if len(sample_times) >= 2
             else 0.0
         )
+        med_mouth_w = float(np.median(mouth_widths)) if mouth_widths else 0.0
         record = {
             "clipIndex": idx,
             "take": take_num,
             "mode": "faint_whisper" if use_mic else "silent",
+            "speaker_id": self.speaker_id,
+            "session_id": self.session_id,
+            "camera_id": f"cam_{self.camera_index}",
+            "pack": self.pack,
+            "split": str(prompt.get("split") or f"pack_{self.pack}"),
+            "prompt_family": str(prompt.get("prompt_family") or prompt_id),
+            "calibrationBucket": int(prompt.get("calibrationBucket") or 0),
+            "modelId": self.model_id,
             "id": prompt_id,
             "category": prompt.get("category", "Custom"),
             "target": target,
@@ -753,7 +847,7 @@ class LabEngine:
                 "discontinuities": discontinuities,
                 "audioValidRatio": round(audio_valid_ratio, 4),
                 "audioOverflows": audio_overflows,
-                "timingVersion": 2,
+                "timingVersion": 3,
                 "decodeMs": decode_ms,
                 "ctcEmissions": ctc_emissions,
                 "meanBlankProb": round(float(blank_probs.mean()), 4),
@@ -761,12 +855,15 @@ class LabEngine:
                 "maxMotionEnergy": round(float(max(energies)) if energies else 0.0, 4),
                 "meanMotionEnergy": round(float(np.mean(energies)) if energies else 0.0, 4),
                 "meanEyeDistPx": round(float(np.mean(eye_dists)) if eye_dists else 0.0, 1),
+                "medianMouthWidthPx": round(med_mouth_w, 1),
                 "lipApertureRange": round(float(np.ptp(lip_arr[:, 0])), 4),
                 "jawDropRange": round(float(np.ptp(jaw_arr[:, 0])), 4),
                 "cropMean": round(float(crops.mean()), 1),
                 "cropStd": round(float(crops.std()), 1),
             },
             "cropsFile": str(crops_path),
+            "crops112File": str(crops_112_path) if crops_112_path else None,
+            "lowerFace64File": str(lower_face_64_path) if lower_face_64_path else None,
             "landmarksFile": str(landmarks_path),
             "stripFile": strip_path,
             "audioFile": str(audio_path) if audio_path else None,
@@ -823,6 +920,12 @@ class LabEngine:
             samples = list(self.samples)
         payload = {
             "summary": self.summary(),
+            "modelId": self.model_id,
+            "modelName": self.model_name,
+            "speakerId": self.speaker_id,
+            "sessionId": self.session_id,
+            "pack": self.pack,
+            "micLockedOff": self.mic_locked_off,
             "cameraIndex": self.camera_index,
             "faintWhisper": self.faint_whisper,
             "microphone": self.microphone,
@@ -843,7 +946,7 @@ HTML_PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>Silent Whisper 2 — Internal SFT &amp; Calibration Lab</title>
+<title>Silent Whisper 4 — Calibration &amp; SFT Lab</title>
 <style>
   :root {
     --bg: #09090b; --surface: #121216; --wash: #1b1b21; --line: #ffffff18;
@@ -900,12 +1003,13 @@ HTML_PAGE = """<!doctype html>
 </head>
 <body>
 <header>
-  <h1>Silent Whisper 2 · SFT &amp; Calibration Lab</h1>
-  <span class="pill" id="progressPill">1 / 20</span>
+  <h1 id="labTitle">Silent Whisper 4 · Calibration &amp; SFT Lab</h1>
+  <span class="pill" id="progressPill">1 / 62</span>
   <div class="controls">
+    <select id="packSelect" title="Prompt pack"></select>
     <select id="camSelect" title="Camera"></select>
     <label class="chk"><input type="checkbox" id="lmToggle" checked/> Landmarks</label>
-    <label class="chk"><input type="checkbox" id="fwToggle"/> Faint Whisper Boost</label>
+    <label class="chk" id="fwWrap"><input type="checkbox" id="fwToggle"/> Faint Whisper Boost</label>
     <select id="micSelect" title="Microphone"></select>
   </div>
 </header>
@@ -956,7 +1060,7 @@ HTML_PAGE = """<!doctype html>
 
     <div class="compare" id="compareBox" style="display:none">
       <div class="cmp-row"><span>Script (Truth)</span><strong id="cmpTarget"></strong></div>
-      <div class="cmp-row"><span>SW 2 Thought</span><strong id="cmpFinal"></strong></div>
+      <div class="cmp-row"><span>Model Thought</span><strong id="cmpFinal"></strong></div>
       <div class="cmp-row"><span>CTC Raw Saw</span><strong id="cmpCtc"></strong></div>
       <div class="cmp-row" id="cmpFwRow" style="display:none"><span>Faint Whisper</span><strong id="cmpFw"></strong></div>
       <div class="cmp-row"><span>Hybrid Beams</span><strong class="beams" id="cmpBeams"></strong></div>
@@ -964,7 +1068,7 @@ HTML_PAGE = """<!doctype html>
     </div>
 
     <table>
-      <thead><tr><th>#</th><th>Mode</th><th>Script</th><th>SW 2 Output</th><th>CTC</th><th>WER</th></tr></thead>
+      <thead><tr><th>#</th><th>Mode</th><th>Script</th><th>Model Output</th><th>CTC</th><th>WER</th></tr></thead>
       <tbody id="historyBody"></tbody>
     </table>
   </section>
@@ -1040,7 +1144,7 @@ function renderSample(sample) {
     (sample.hybridBeams || []).map(b => `${b.text} (${b.score})`).join("  |  ") || "(gated empty)";
   const d = sample.diagnostics;
   document.getElementById("cmpStats").textContent =
-    `Take #${sample.take} · WER ${sample.wer}% · ${d.nFrames}f (${d.durationSec}s) · lipΔ=${d.lipApertureRange} jawΔ=${d.jawDropRange} · eye=${d.meanEyeDistPx}px · ${d.decodeMs} ms`;
+    `Take #${sample.take} · WER ${sample.wer}% · ${d.nFrames}f (${d.durationSec}s) · mouth=${d.medianMouthWidthPx || 0}px · lipΔ=${d.lipApertureRange} jawΔ=${d.jawDropRange} · eye=${d.meanEyeDistPx}px · ${d.decodeMs} ms`;
 }
 
 async function toggleRecord() {
@@ -1105,8 +1209,22 @@ window.addEventListener("keydown", e => {
 async function init() {
   const st = await api("/api/state");
   prompts = st.prompts;
+  document.getElementById("labTitle").textContent = `${st.modelName || "Silent Whisper 3 Pro"} · v4 Calibration Lab`;
   renderSummary(st.summary);
   renderHistory(st.samples);
+
+  const packSel = document.getElementById("packSelect");
+  packSel.innerHTML = Object.entries(st.packLabels || {}).map(([k, label]) =>
+    `<option value="${k}" ${Number(k) === st.pack ? "selected" : ""}>${label}</option>`
+  ).join("");
+  packSel.onchange = async () => {
+    if (recording) return;
+    await api("/api/config", { pack: Number(packSel.value) });
+    const next = await api("/api/state");
+    prompts = next.prompts;
+    idx = 0;
+    renderPrompt();
+  };
 
   const camSel = document.getElementById("camSelect");
   camSel.innerHTML = st.devices.cameras.map(c =>
@@ -1126,13 +1244,21 @@ async function init() {
 
   const fw = document.getElementById("fwToggle");
   fw.checked = !!st.faintWhisper;
-  fw.onchange = () => api("/api/config", { faintWhisper: fw.checked });
+  if (st.micLockedOff) {
+    fw.disabled = true;
+    micSel.disabled = true;
+    document.getElementById("fwWrap").title = "Mic disabled (--mic-off camera-only calibration)";
+  } else {
+    fw.onchange = () => api("/api/config", { faintWhisper: fw.checked });
+  }
 
   setInterval(async () => {
     try {
       const m = await api("/api/telemetry");
+      const mw = Math.round(m.mouthWidthPx || 0);
+      const mwTag = mw >= 64 ? `mouth ${mw}px ✓` : `mouth ${mw}px (move closer ≥64px)`;
       document.getElementById("faceStatus").textContent = m.faceFound
-        ? `Face locked · eye ${Math.round(m.eyeDistance)}px`
+        ? `Face locked · ${mwTag} · eye ${Math.round(m.eyeDistance)}px`
         : "Position face in view";
       document.getElementById("fpsLabel").textContent = `${Math.round(m.fps)} fps · motion ${m.motionEnergy.toFixed(3)}`;
       document.getElementById("energyFill").style.width = `${Math.min(100, Math.round(m.motionEnergy * 1200))}%`;
@@ -1203,6 +1329,10 @@ def make_handler(engine: LabEngine):
                     {
                         "prompts": PROMPT_PACKS[pack],
                         "pack": pack,
+                        "packLabels": PACK_LABELS,
+                        "modelId": engine.model_id,
+                        "modelName": engine.model_name,
+                        "micLockedOff": engine.mic_locked_off,
                         "samples": samples,
                         "summary": engine.summary(),
                         "devices": list_devices(),
@@ -1220,6 +1350,7 @@ def make_handler(engine: LabEngine):
                         "motionEnergy": engine.motion_energy,
                         "fps": engine.fps,
                         "eyeDistance": engine.eye_distance,
+                        "mouthWidthPx": engine.mouth_width_px,
                         "recording": engine.recording,
                     }
                 self._send_json(payload)
@@ -1250,6 +1381,7 @@ def make_handler(engine: LabEngine):
                     faint_whisper=data.get("faintWhisper"),
                     microphone=data.get("microphone"),
                     show_landmarks=data.get("showLandmarks"),
+                    pack=data.get("pack"),
                 )
                 self._send_json({"ok": True})
                 return
@@ -1260,15 +1392,27 @@ def make_handler(engine: LabEngine):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Silent Whisper 2 Internal SFT & Calibration Lab")
+    parser = argparse.ArgumentParser(description="Silent Whisper 4 Calibration & SFT Lab")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--camera", type=int, default=0)
-    parser.add_argument("--pack", type=int, default=1, choices=[1, 2, 3])
+    parser.add_argument("--pack", type=int, default=4, choices=sorted(PROMPT_PACKS.keys()))
+    parser.add_argument("--model", type=str, default=DEFAULT_MODEL_ID, choices=list(MODEL_IDS))
+    parser.add_argument("--models-dir", type=Path, default=None, help="Optional custom models directory (e.g. Exp 2 staged weights)")
+    parser.add_argument("--speaker", type=str, default="personal_1")
+    parser.add_argument("--mic-off", action="store_true", help="Hard camera-only lock (zero microphone initialization)")
     parser.add_argument("--faint-whisper", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    engine = LabEngine(camera_index=args.camera, faint_whisper=args.faint_whisper, pack=args.pack)
+    engine = LabEngine(
+        camera_index=args.camera,
+        faint_whisper=args.faint_whisper,
+        pack=args.pack,
+        model_id=args.model,
+        speaker_id=args.speaker,
+        mic_locked_off=args.mic_off,
+        models_dir=args.models_dir,
+    )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine))
     url = f"http://127.0.0.1:{args.port}"
     print(f"[SFT Lab] Open {url} in your browser (Ctrl+C to stop).", flush=True)

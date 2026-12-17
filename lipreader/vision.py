@@ -28,6 +28,7 @@ class Mouth:
     jaw_points: np.ndarray | None = None
     outer_lip_points: np.ndarray | None = None
     inner_lip_points: np.ndarray | None = None
+    mouth_width_px: float = 0.0
 
 
 def normalize_lighting(gray: np.ndarray) -> np.ndarray:
@@ -109,6 +110,7 @@ class Tracker:
         jaw_pts = points[list(JAW_CONTOUR)].astype(np.float32)
         outer_lip_pts = points[list(OUTER_LIP_CONTOUR)].astype(np.float32)
         inner_lip_pts = points[list(INNER_LIP_CONTOUR)].astype(np.float32)
+        mouth_width_px = float(np.linalg.norm(points[61] - points[291]))
         return Mouth(
             gray,
             shape,
@@ -118,4 +120,39 @@ class Tracker:
             jaw_points=jaw_pts,
             outer_lip_points=outer_lip_pts,
             inner_lip_points=inner_lip_pts,
+            mouth_width_px=mouth_width_px,
         )
+
+    def crop_multiview(
+        self,
+        frame: np.ndarray,
+        points: np.ndarray,
+        *,
+        mouth_side: int = 112,
+        lower_face_side: int = 64,
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """Extract native-resolution mouth (112x112) and lower-face (64x64) grayscale views from raw frame."""
+        if self.eye_vector is None or self.offset is None:
+            return None
+        x, y = self.eye_vector
+        denom = float(x * x + y * y)
+        if denom < 1e-6:
+            return None
+        nose = points[2]
+        center = nose + self.offset
+
+        # 1. Native-resolution mouth crop (same framing as 88x88, sampled directly from raw webcam frame)
+        scale_hi = 54.3 * (float(mouth_side) / float(SIDE))
+        rot_hi = np.array([[x, y], [-y, x]]) * (scale_hi / denom)
+        y_bias = 4.0 * (float(mouth_side) / float(SIDE))
+        tf_hi = np.column_stack((rot_hi, [mouth_side / 2.0, mouth_side / 2.0 + y_bias] - rot_hi @ center))
+        patch_hi = cv2.warpAffine(frame, tf_hi, (mouth_side, mouth_side))
+        gray_hi = normalize_lighting(cv2.cvtColor(patch_hi, cv2.COLOR_BGR2GRAY))
+
+        # 2. Wider low-resolution lower-face view (nose bridge down to chin + cheeks for jaw/head motion)
+        scale_lf = 24.0 * (float(lower_face_side) / 64.0)
+        rot_lf = np.array([[x, y], [-y, x]]) * (scale_lf / denom)
+        tf_lf = np.column_stack((rot_lf, [lower_face_side / 2.0, lower_face_side * 0.48] - rot_lf @ center))
+        patch_lf = cv2.warpAffine(frame, tf_lf, (lower_face_side, lower_face_side))
+        gray_lf = normalize_lighting(cv2.cvtColor(patch_lf, cv2.COLOR_BGR2GRAY))
+        return gray_hi, gray_lf

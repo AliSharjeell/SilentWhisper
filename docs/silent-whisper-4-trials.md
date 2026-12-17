@@ -32,6 +32,30 @@ Use these scores only for checkpoint selection. The trainer uses a simple word p
 
 The trainer logged a learning-rate step before the first optimizer update. Mixed precision can skip an update on overflow. Subsequent code checks the gradient scale before advancing the schedule. This change was made after launch and did not affect the scores above.
 
+## Final camera-only replay
+
+**Keep Experiment 2 as the research baseline.** The 900-video run missed both targets. It improved slightly on muted voiced footage but lost ground on both silent sets. Neither candidate is ready to replace the installed app.
+
+Each cell shows word errors and WER with the same decoder on one Kaggle CPU worker.
+
+| Set | v3 rescored | Experiment 2 (250 videos) | Experiment 3 (900 videos) |
+| --- | ---: | ---: | ---: |
+| p3, 535 words | 231 (43.18%) | **200 (37.38%)** | 206 (38.50%) |
+| ↳ Different wording, 410 words | 212 (51.71%) | **185 (45.12%)** | 189 (46.10%) |
+| ↳ Repeated wording, 125 words | 19 (15.20%) | **15 (12.00%)** | 17 (13.60%) |
+| Personal silent, 165 words | 56 (33.94%) | **52 (31.52%)** | 56 (33.94%) |
+| Shofo, 1,251 words | 492 (39.33%) | 453 (36.21%) | **446 (35.65%)** |
+
+Compared with Experiment 2, Experiment 3 improved 6 p3 clips, tied 63 and worsened 11. Exact sentences fell from 24 to 23. Both got only 8 of 57 different-wording clips exactly right. The 28 personal clips cover just five distinct prompts.
+
+The paired intervals for changes in WER all cross zero. They span −1.62 to +3.95 percentage points for p3, −2.20 to +4.12 for different wording, −3.59 to +8.61 for personal and −1.73 to +0.55 for Shofo. These results do not establish that more footage hurts. The added videos also changed source quality and training mix.
+
+**Next experiment.** Start from Experiment 2. Collect 60 genuinely silent prompts in session A. Compare no adaptation, vocabulary only and visual adapters trained on nested sets of 10, 30 and 60 prompts. Select on a separate day B and evaluate once on untouched day C with disjoint prompts. Keep training and scoring on Kaggle. Record both exact sentences and errors involving numbers or negations.
+
+Investigate ranking separately. On the 57 different-wording clips, choosing the best available candidate with reference access would reduce Experiment 2 from 185 to 155 errors. Reaching 163 would require recovering 22 of those 30 errors. This is a diagnostic ceiling, not an achievable score guarantee. Fit any ranker on separate data.
+
+The exported graphs total 421.04 MB at private revision `8a7709ac56eb67738ef93ab66acf1d7963a8af49`. The INT8 check added one edit over epoch 4 before language rescoring. The comparison used the evaluator at `e476ed5`.
+
 ## How to reproduce the comparison
 
 Build the [private evaluation script](../training/kaggle/sw4_cpu_eval/evaluate.py) from the repository root. Building packages source only. The Kaggle CPU worker fetches the private inputs, runs inference and writes aggregate results.

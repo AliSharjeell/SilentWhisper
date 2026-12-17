@@ -1369,12 +1369,15 @@ def run_training() -> None:
                             dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
                     scaler.unscale_(optimizer)
                     torch.nn.utils.clip_grad_norm_(train_params, 1.0)
+                    previous_scale = scaler.get_scale()
                     scaler.step(optimizer)
                     scaler.update()
-                    scheduler.step()
-                    if not verified_step1:
-                        verify_ranks_identical(model, rank, ws, "phase2_after_step_1")
-                        verified_step1 = True
+                    # AMP lowers the scale when it skips an overflowing update.
+                    if scaler.get_scale() >= previous_scale:
+                        scheduler.step()
+                        if not verified_step1:
+                            verify_ranks_identical(model, rank, ws, "phase2_after_step_1")
+                            verified_step1 = True
                 optimizer.zero_grad(set_to_none=True)
                 had_bad = False
 

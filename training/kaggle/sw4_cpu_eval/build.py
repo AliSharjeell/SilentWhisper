@@ -35,7 +35,7 @@ MODULES = [
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--study", choices=["rank", "smoke", "adapt", "sealed"])
+    parser.add_argument("--study", choices=["rank", "smoke", "adapt", "select", "sealed"])
     args = parser.parse_args()
     paths = [f"lipreader/{name}.py" for name in MODULES]
     paths.extend(["training/__init__.py", "training/v4_contracts.py", "training/v4_eval.py"])

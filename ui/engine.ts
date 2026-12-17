@@ -537,7 +537,14 @@ export function useEngine() {
   }
   function checkForUpdates() {
     dismissedVersionRef.current = null
-    invoke("check_for_updates").catch(error => setNotice(String(error)))
+    invoke("check_for_updates").catch(error => {
+      setAppUpdate(previous => ({ ...previous, status: "error", error: String(error) }))
+    })
+  }
+  function openUpdatePage() {
+    invoke("open_update_page").catch(error => {
+      setAppUpdate(previous => ({ ...previous, error: String(error) }))
+    })
   }
   function installUpdate() {
     setUpdatePopupOpen(true)
@@ -556,7 +563,7 @@ export function useEngine() {
     settings, engine, devices, appUpdate, updatePopupOpen, setUpdatePopupOpen,
     notice, frame, text, since, draft, latency, writing,
     toggle, setText, setNotice, save, correct, installModels, selectModel, deleteModel,
-    refreshDevices, checkForUpdates, installUpdate, dismissUpdate,
+    refreshDevices, checkForUpdates, installUpdate, dismissUpdate, openUpdatePage,
     example, learned
   }
 }

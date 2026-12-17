@@ -281,6 +281,7 @@ export function useEngine() {
 
   function applyAppUpdate(next: AppUpdate) {
     setAppUpdate(next)
+    if (!next.latestVersion || next.status === "up_to_date") setUpdatePopupOpen(false)
     if (
       next.latestVersion &&
       (next.status === "available" || next.status === "ready") &&
@@ -540,7 +541,9 @@ export function useEngine() {
   }
   function installUpdate() {
     setUpdatePopupOpen(true)
-    invoke("install_update").catch(error => setNotice(String(error)))
+    invoke("install_update").catch(error => {
+      setAppUpdate(previous => ({ ...previous, error: String(error) }))
+    })
   }
   function dismissUpdate() {
     if (appUpdate.latestVersion) {

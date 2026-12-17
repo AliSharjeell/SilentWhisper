@@ -27,6 +27,7 @@ from .assets import (
 )
 from .av_fusion import AVFusionSession
 from .camera import WarmCamera
+from .capture import list_sources, monitor_frames, video_frames, window_frames
 from .devices import list_devices
 from .dictation import Paragraph, correct_test, local_profile
 from .faint_whisper import FaintWhisperASR
@@ -398,7 +399,8 @@ class Session:
         policy = str(req.get("policy", DEFAULT_POLICY))
         if policy not in VALID_POLICIES:
             policy = DEFAULT_POLICY
-        faint_enabled = bool(req.get("faintWhisper", True))
+        video_mode = req["mode"] == "video"
+        faint_enabled = bool(req.get("faintWhisper", True)) and not video_mode
         try:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="caret") as self.writes:
                 if self.writer:
@@ -407,16 +409,17 @@ class Session:
                     reader, english, tracker = self.pool.ensure_loaded(announce_loading=True)
                     whisper_asr = (
                         self.pool.ensure_whisper_asr()
-                        if (faint_enabled and req["mode"] != "replay")
+                        if (faint_enabled and req["mode"] not in {"replay", "video"})
                         else None
                     )
                     av_fusion = (
                         self.pool.ensure_av_fusion()
-                        if (faint_enabled and req["mode"] != "replay")
+                        if (faint_enabled and req["mode"] not in {"replay", "video"})
                         else None
                     )
                     english.set_terms(self.terms)
                     english.set_context("")
+                    video_source = self._video_source(req) if video_mode else None
                     if not self.stop.is_set() and not self.cancel_event.is_set():
                         listen(
                             reader,
@@ -425,6 +428,7 @@ class Session:
                             self.stop,
                             camera=req["camera"],
                             video=REPLAY if req["mode"] == "replay" else None,
+                            frame_source=video_source,
                             preview=self.preview,
                             whisper=lambda: False,
                             tracker=tracker,
@@ -452,6 +456,30 @@ class Session:
         finally:
             self.pool.end_session()
             emit("done", text=self.text.committed, canLearn=self.can_learn)
+
+    def _video_source(self, req):
+        kind = str(req.get("kind") or "file")
+        if kind == "monitor":
+            return monitor_frames(str(req.get("monitorId") or ""), self.stop)
+        if kind == "window":
+            try:
+                window_id = int(req.get("windowId") or 0)
+            except (TypeError, ValueError):
+                window_id = 0
+            if window_id <= 0:
+                raise ValueError("Choose a window to capture.")
+            return window_frames(window_id, self.stop)
+        raw_path = str(req.get("videoPath") or "").strip()
+        if not raw_path:
+            raise ValueError("Choose a video file first.")
+        path = Path(raw_path)
+        if not path.is_file():
+            raise ValueError("That video file no longer exists.")
+        try:
+            start_time = float(req.get("startTime") or 0.0)
+        except (TypeError, ValueError):
+            start_time = 0.0
+        return video_frames(path, self.stop, max(0.0, start_time))
 
     def correct(self, text):
         if not self.can_learn:
@@ -627,6 +655,11 @@ def main():
             elif action == "list_devices":
                 active_session = current is not None and current.thread.is_alive()
                 emit("devices", **list_devices(refresh=not active_session))
+            elif action == "list_capture_sources":
+                try:
+                    emit("capture_sources", **list_sources())
+                except Exception as exc:  # noqa: BLE001 - report source listing errors
+                    emit("error", message=f"Could not list screens and windows: {exc}")
             elif action == "stop":
                 if current:
                     current.stop.set()
@@ -638,7 +671,7 @@ def main():
                 current.correct(request["text"])
             elif action == "configure":
                 pool.configure(request.get("unloadMinutes", 5), request.get("camera"))
-            elif action == "start" and request["mode"] in {"test", "live", "replay"}:
+            elif action == "start" and request["mode"] in {"test", "live", "replay", "video"}:
                 if current:
                     current.stop.set()
                     current.thread.join()

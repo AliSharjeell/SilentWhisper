@@ -30,7 +30,7 @@ export function VideoStudio({session:s}: {session:Session}) {
   const pendingStart = useRef<number | null>(null)
   const e = s.engine
   const active = e.mode === "video"
-  const busy = e.stopping || !e.ready
+  const busy = !e.ready
   const monitors = s.captureSources.monitors
   const windows = s.captureSources.windows
   const live = s.text.trim()

@@ -143,8 +143,16 @@ fn correct(app: AppHandle, text: String) -> Result<(), String> {
 
 #[tauri::command]
 fn stop(app: AppHandle) -> Result<(), String> {
-    app.state::<Shared>().lock().unwrap().stop()?;
-    broadcast(&app, json!({"type":"stopping"}));
+    let stopping = {
+        let shared = app.state::<Shared>();
+        let mut engine = shared.lock().unwrap();
+        let requested = !engine.mode.is_empty() && !engine.stopping;
+        engine.stop()?;
+        requested
+    };
+    if stopping {
+        broadcast(&app, json!({"type":"stopping"}));
+    }
     Ok(())
 }
 

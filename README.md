@@ -13,7 +13,7 @@
 <p>
   <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://huggingface.co/alisharjeell/SilentWhisper3"><b>HuggingFace Models (SW 3)</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v3.0.0)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v3.0.1)</b></a> &nbsp;·&nbsp;
   <a href="#progress-across-generations"><b>SW 1 → SW 3 Benchmarks</b></a> &nbsp;·&nbsp;
   <a href="#architecture-evolution"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="#roadmap"><b>Roadmap</b></a>
@@ -152,7 +152,9 @@ Every file's byte length and SHA-256 checksum is pinned in [`lipreader/assets.py
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`Silent.Whisper_3.0.0_x64-setup.exe`** from [**GitHub Releases (`v3.0.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest) (or visit [**kespora.co**](https://kespora.co)).
+**Updating from an older version?** If Update does nothing, quit Silent Whisper from the system tray and run the installer once in the existing folder. [Windows upgrade help](docs/windows-updates.md)
+
+1. Download **`Silent.Whisper_3.0.1_x64-setup.exe`** from [**GitHub Releases (`v3.0.1`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest) (or visit [**kespora.co**](https://kespora.co)).
 2. Run the installer and launch **Silent Whisper** from your Start Menu.
 3. On first launch, choose **Silent Whisper 3 Pro** *(Recommended)* or **Silent Whisper 3 Flash** *(Fast `<1s`)* in the onboarding screen and click **Install** — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls your SHA-256 verified bundle with 6-stream parallel downloads from [HuggingFace (`alisharjeell/SilentWhisper3`)](https://huggingface.co/alisharjeell/SilentWhisper3).
 4. Future app updates arrive automatically via the built-in **GitHub Releases auto-updater** (checks every 2 hours + manual **Check for updates** in Settings).

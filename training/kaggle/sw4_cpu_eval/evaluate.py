@@ -33,6 +33,34 @@ SETS = {
 }
 
 
+def paired_change(rows, previous, current, group):
+    """Resample paired prompts (or creators) so repeated takes stay together."""
+    import numpy as np
+
+    groups = {}
+    gains = []
+    for row, old, new in zip(rows, previous, current, strict=True):
+        if old["reference"] != row["reference"] or new["reference"] != row["reference"]:
+            raise ValueError("Mismatched replay order")
+        delta = new["selectedEdits"] - old["selectedEdits"]
+        gains.append(delta)
+        totals = groups.setdefault(row[group], [0, 0])
+        totals[0] += delta
+        totals[1] += old["refWords"]
+    counts = np.array(list(groups.values()))
+    draws = np.random.default_rng(42).integers(len(groups), size=(10000, len(groups)))
+    diffs, words = counts[draws].sum(axis=1).T
+    return {
+        "groupBy": group,
+        "groups": len(groups),
+        "improved": sum(d < 0 for d in gains),
+        "tied": gains.count(0),
+        "worsened": sum(d > 0 for d in gains),
+        "werChangePoints": round(100 * sum(gains) / int(counts[:, 1].sum()), 2),
+        "interval95": np.percentile(100 * diffs / words, [2.5, 97.5]).round(2).tolist(),
+    }
+
+
 def replay(tmp):
     for name, source in SOURCES.items():
         path = tmp / name
@@ -92,6 +120,7 @@ def replay(tmp):
         "datasets": SETS,
         "language": V3,
     }
+    observations = {}
     for label, directory, sha in [
         ("v3_rescored", None, V3),
         ("exp2", "exp2_unfreeze_shofo250", EXP2),
@@ -114,12 +143,29 @@ def replay(tmp):
             raise RuntimeError("Missing attention decoder")
         for key, rows in cohorts.items():
             scored = ev.evaluate_cohort(reader, english, rows)
+            observations[label, key] = scored["clips"]
             result["scores"][key] = scored["summary"]
             if key == "p3":
                 result["scores"].update(scored["byOverlap"])
             print(label, key, scored["summary"]["selected"], flush=True)
         report[label] = result
         del reader
+        if label == "exp3":
+            for baseline in ["v3_rescored", "exp2"]:
+                changes = report[f"exp3_vs_{baseline}"] = {}
+                for key, rows in cohorts.items():
+                    old = observations[baseline, key]
+                    new = observations[label, key]
+                    group = "speaker_id" if key == "shofo" else "prompt_key"
+                    changes[key] = paired_change(rows, old, new, group)
+                    if key == "p3":
+                        unseen = [i for i, r in enumerate(rows) if not r["exact_train_match"]]
+                        changes["unseenWording"] = paired_change(
+                            [rows[i] for i in unseen],
+                            [old[i] for i in unseen],
+                            [new[i] for i in unseen],
+                            group,
+                        )
         Path("/kaggle/working/camera_scores.json").write_text(json.dumps(report, indent=2))
 
 

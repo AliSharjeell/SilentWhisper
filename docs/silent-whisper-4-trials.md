@@ -16,6 +16,22 @@ The [Kaggle trainer](../training/kaggle/sw4_visual_exp3/train_sw4_exp3.py) updat
 
 These sets influence checkpoint selection. Even the LRS3 split called `test` in the trainer is a development check here. Reserve new speakers, prompts and recording days before claiming an improvement for new users.
 
+### Training results on 17 December 2026
+
+Kaggle ran five epochs using the training code at `7c2a24a`. All five passed the silence and LRS3 checks. Epoch 4 had the lowest weighted WER. Epoch 5 improved on Shofo but regressed on personal silent speech.
+
+| Epoch | p3 | Different wording | Personal silent | Shofo | LRS3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 48.88% | 56.59% | 40.61% | 36.30% | 27.74% |
+| 2 | 45.13% | 50.73% | 40.00% | 34.64% | 27.84% |
+| 3 | 42.14% | 49.51% | 36.97% | 34.22% | 27.69% |
+| **4** | **40.64%** | **48.05%** | **35.76%** | **34.05%** | **27.64%** |
+| 5 | 40.82% | 48.05% | 36.97% | 33.80% | 27.74% |
+
+Use these scores only for checkpoint selection. The trainer uses a simple word pattern (534 p3 words). The app expands numbers and contractions (535 words), runs quantized graphs and applies language rescoring. Future training should share the app's normalization rules and verify split membership before launch.
+
+The trainer logged a learning-rate step before the first optimizer update. Mixed precision can skip an update on overflow. Subsequent code checks the gradient scale before advancing the schedule. This change was made after launch and did not affect the scores above.
+
 ## How to reproduce the comparison
 
 Build the [private evaluation script](../training/kaggle/sw4_cpu_eval/evaluate.py) from the repository root. Building packages source only. The Kaggle CPU worker fetches the private inputs, runs inference and writes aggregate results.

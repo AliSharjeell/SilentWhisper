@@ -6,7 +6,9 @@
 
 The product goal is to finish a message, email or coding request as quickly and accurately by mouthing it as by dictating aloud. Start by testing whether a new user can mouth a new sentence on an ordinary laptop with noticeably fewer corrections than v3.
 
-**Next run.** Fix the speaker grouping bug, reserve fresh prompts and record 60 different silent sentences for local calibration. Compare the existing model, vocabulary alone and a small visual adapter on another day. Keep camera capture at 25 Hz. A wider search cost time and yielded no extra perfect sentences in either replay.
+**Experiment log.** See [the camera-only trials](silent-whisper-4-trials.md) for the 900-video training run, scoring protocol and limits of the evidence. The v3 numbers below describe the original release decoder.
+
+**Next recording session.** Reserve fresh prompts and record 60 different silent sentences for calibration. Compare the existing model, vocabulary alone and a small visual adapter on another day. Keep camera capture at 25 Hz. A wider search cost time and yielded no extra perfect sentences in either replay.
 
 [Results](#what-changed-in-v3) · [Data sources](#where-to-get-the-video) · [Recording plan](#build-a-real-silent-benchmark) · [Experiments](#what-to-build-first) · [Release criteria](#how-we-decide-whether-v4-wins)
 

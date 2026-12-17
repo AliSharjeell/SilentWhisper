@@ -25,6 +25,10 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": { "installMode": "currentUser", "installerHooks": "./upgrade.nsh" }
+    },
     "resources": [
       "../lipreader/*.py",
       "../lipreader/*.json",

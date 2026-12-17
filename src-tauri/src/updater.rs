@@ -5,20 +5,18 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::Mutex,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-const DETACHED_PROCESS: u32 = 0x00000008;
 const GITHUB_LATEST_URL: &str =
     "https://api.github.com/repos/AliSharjeell/SilentWhisper/releases/latest";
 const GITHUB_RELEASES_PAGE: &str = "https://github.com/AliSharjeell/SilentWhisper/releases";
+const INSTALL_ARGS: [&str; 3] = ["/P", "/UPDATE", "/R"];
 const INITIAL_CHECK_DELAY: Duration = Duration::from_secs(8);
 const CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 
@@ -168,22 +166,11 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 fn pick_windows_installer(assets: &[GithubAsset]) -> Option<&GithubAsset> {
-    assets
-        .iter()
-        .find(|a| {
-            let lower = a.name.to_ascii_lowercase();
-            lower.ends_with("x64-setup.exe") || lower.ends_with("_x64.exe")
-        })
-        .or_else(|| {
-            assets
-                .iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with("setup.exe"))
-        })
-        .or_else(|| {
-            assets
-                .iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-        })
+    assets.iter().find(|a| {
+        a.name.to_ascii_lowercase().ends_with("_x64-setup.exe")
+            && a.size > 0
+            && extract_sha256(&a.digest).is_some()
+    })
 }
 
 fn extract_sha256(digest: &Option<String>) -> Option<String> {
@@ -234,10 +221,9 @@ fn http_client(version: &str) -> Result<reqwest::blocking::Client, String> {
 
 fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
     let (current_version, url, asset_name, expected_size, expected_sha) = with_state(app, |s| {
-        let url = s
-            .asset_url
-            .clone()
-            .ok_or_else(|| "No Windows installer asset found in this GitHub release.".to_string())?;
+        let url = s.asset_url.clone().ok_or_else(|| {
+            "No Windows installer asset found in this GitHub release.".to_string()
+        })?;
         let name = s
             .asset_name
             .clone()
@@ -247,7 +233,9 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
             url,
             name,
             s.asset_size,
-            s.asset_sha256.clone(),
+            s.asset_sha256
+                .clone()
+                .ok_or("Missing installer SHA-256. Check for updates again.")?,
         ))
     })?;
 
@@ -266,15 +254,8 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
 
     // Reuse previously downloaded & verified installer if already on disk
     if final_path.is_file() {
-        let valid = if let Some(ref want) = expected_sha {
-            file_sha256(&final_path).ok().as_deref() == Some(want.as_str())
-        } else if expected_size > 0 {
-            fs::metadata(&final_path)
-                .map(|m| m.len() == expected_size)
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let valid = fs::metadata(&final_path).is_ok_and(|m| m.len() == expected_size)
+            && file_sha256(&final_path).as_deref() == Ok(expected_sha.as_str());
         if valid {
             with_state(app, |s| {
                 s.downloaded_path = Some(final_path.clone());
@@ -303,6 +284,7 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
 
     let client = reqwest::blocking::Client::builder()
         .user_agent(format!("SilentWhisper/{current_version}"))
+        .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
@@ -353,7 +335,8 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
             prev_done = done;
             prev_time = now;
         }
-        if now.duration_since(last_emit) >= Duration::from_millis(120) || (total > 0 && done >= total)
+        if now.duration_since(last_emit) >= Duration::from_millis(120)
+            || (total > 0 && done >= total)
         {
             last_emit = now;
             let pct = if total > 0 {
@@ -373,16 +356,9 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
     out.flush().map_err(|e| e.to_string())?;
     drop(out);
 
-    if let Some(ref want) = expected_sha {
-        let actual: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if actual != *want {
-            let _ = fs::remove_file(&tmp_path);
-            return Err("Downloaded update failed SHA-256 verification. Please retry.".into());
-        }
+    if done != expected_size || format!("{:x}", hasher.finalize()) != expected_sha {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("Installer size or SHA-256 mismatch. Please retry.".into());
     }
 
     if final_path.exists() {
@@ -463,7 +439,7 @@ fn check_internal(app: &AppHandle, manual: bool) {
             };
             let idle = {
                 let eng = app.state::<Shared>();
-                let is_idle = eng.lock().map(|e| e.mode.is_empty()).unwrap_or(true);
+                let is_idle = eng.lock().map(|e| !e.update_blocked()).unwrap_or(true);
                 is_idle
             };
 
@@ -544,60 +520,16 @@ fn check_internal(app: &AppHandle, manual: bool) {
 }
 
 fn spawn_installer_and_exit(app: &AppHandle, installer: &Path) -> Result<(), String> {
-    let dir = updates_dir(app)?;
-    let script_path = dir.join("apply-update.ps1");
-    let pid = std::process::id();
-    let current_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let installer_str = installer.to_string_lossy().replace('\'', "''");
-    let current_str = current_exe.replace('\'', "''");
-
-    let script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
-$targetPid = {pid}
-for ($i = 0; $i -lt 40; $i++) {{
-    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
-    Start-Sleep -Milliseconds 500
-}}
-$installer = '{installer_str}'
-$proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
-if (-not $proc -or $proc.ExitCode -ne 0) {{
-    Start-Process -FilePath $installer -Wait
-}}
-$candidates = @(
-    (Join-Path $env:LOCALAPPDATA 'Silent Whisper\Silent Whisper.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Silent Whisper\webcam-to-text.exe'),
-    '{current_str}'
-)
-foreach ($exe in $candidates) {{
-    if ($exe -and (Test-Path -LiteralPath $exe)) {{
-        Start-Process -FilePath $exe
-        break
-    }}
-}}
-"#
-    );
-
-    fs::write(&script_path, script)
-        .map_err(|e| format!("Couldn't prepare update script: {e}"))?;
-
-    Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-        ])
-        .arg(&script_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+    if app.state::<Shared>().lock().unwrap().update_blocked() {
+        return Err("Finish dictation or model setup, then retry the update.".into());
+    }
+    // Tauri's NSIS installer restores the registered installation directory.
+    // Only .onInstSuccess launches the new executable from that directory.
+    Command::new(installer)
+        .args(INSTALL_ARGS)
+        .current_dir(updates_dir(app)?)
         .spawn()
-        .map_err(|e| format!("Couldn't launch update installer: {e}"))?;
+        .map_err(|e| format!("Couldn't start Windows setup: {e}"))?;
 
     app.exit(0);
     Ok(())
@@ -630,8 +562,8 @@ pub fn check_for_updates(app: AppHandle) -> Result<(), String> {
 pub fn install_update(app: AppHandle) -> Result<(), String> {
     {
         let eng = app.state::<Shared>();
-        if !eng.lock().unwrap().mode.is_empty() {
-            return Err("Stop active dictation before installing the update.".into());
+        if eng.lock().unwrap().update_blocked() {
+            return Err("Finish dictation or model setup before installing the update.".into());
         }
     }
     with_state(&app, |s| -> Result<(), String> {

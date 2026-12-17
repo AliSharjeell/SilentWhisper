@@ -217,9 +217,9 @@ export function Settings({session:s}: {session:Session}) {
             <Button
               icon={u.readyToInstall ? <RefreshCw size={15}/> : <Download size={15}/>}
               disabled={busy || u.status === "downloading" || u.status === "installing"}
-              onClick={() => s.setUpdatePopupOpen(true)}
+              onClick={() => u.readyToInstall ? s.installUpdate() : s.setUpdatePopupOpen(true)}
             >
-              {u.readyToInstall ? `Install v${u.latestVersion}` : `Update v${u.latestVersion}`}
+              {u.readyToInstall ? `Restart & install v${u.latestVersion}` : `Update v${u.latestVersion}`}
             </Button>
           )}
           <Button

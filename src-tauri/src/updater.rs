@@ -266,7 +266,6 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
                 s.download_speed = 0;
                 s.error = None;
             });
-            emit_state(app);
             return Ok(final_path);
         }
         let _ = fs::remove_file(&final_path);
@@ -376,52 +375,44 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
         s.download_speed = 0;
         s.error = None;
     });
-    emit_state(app);
     Ok(final_path)
 }
 
-fn check_internal(app: &AppHandle, manual: bool) {
+fn check_internal(app: &AppHandle) {
     let current_version = match with_state(app, |s| {
         if s.in_flight {
             return None;
         }
         s.in_flight = true;
-        if manual {
-            s.status = "checking".into();
-            s.error = None;
-        }
+        s.status = "checking".into();
+        s.error = None;
         Some(s.current_version.clone())
     }) {
         Some(v) => v,
         None => return,
     };
-    if manual {
-        emit_state(app);
-    }
+    emit_state(app);
 
-    let result: Result<Option<GithubRelease>, String> = (|| {
+    let result: Result<GithubRelease, String> = (|| {
         let client = http_client(&current_version)?;
         let resp = client
             .get(GITHUB_LATEST_URL)
             .header("Accept", "application/vnd.github+json")
             .send()
             .map_err(|e| format!("Couldn't reach GitHub releases: {e}"))?;
-        if resp.status().as_u16() == 404 {
-            return Ok(None);
-        }
         if !resp.status().is_success() {
             return Err(format!("GitHub returned HTTP {}.", resp.status()));
         }
         let release: GithubRelease = resp
             .json()
             .map_err(|e| format!("Unexpected GitHub release payload: {e}"))?;
-        Ok(Some(release))
+        Ok(release)
     })();
 
     let mut should_auto_download = false;
 
     match result {
-        Ok(Some(release))
+        Ok(release)
             if !release.draft
                 && !release.prerelease
                 && is_newer(&release.tag_name, &current_version) =>
@@ -445,6 +436,9 @@ fn check_internal(app: &AppHandle, manual: bool) {
 
             with_state(app, |s| {
                 let same_ready = s.latest_version.as_deref() == Some(clean_latest.as_str())
+                    && asset
+                        .as_ref()
+                        .is_some_and(|a| s.asset_sha256 == extract_sha256(&a.digest))
                     && s.downloaded_path.as_ref().is_some_and(|p| p.is_file());
                 s.latest_version = Some(clean_latest);
                 s.release_name = release.name.filter(|v| !v.trim().is_empty());
@@ -467,56 +461,60 @@ fn check_internal(app: &AppHandle, manual: bool) {
                 }
                 s.last_checked = Some(unix_now());
                 s.error = None;
-                if same_ready {
+                if asset.is_none() {
+                    s.downloaded_path = None;
+                    s.status = "error".into();
+                    s.error = Some(
+                        "No verified Windows x64 installer in this release. Check again later."
+                            .into(),
+                    );
+                } else if same_ready {
                     s.status = "ready".into();
                 } else {
-                    s.status = "available".into();
                     s.downloaded_path = None;
-                    should_auto_download = auto_enabled && idle && asset.is_some();
+                    should_auto_download = auto_enabled && idle;
+                    s.status = if should_auto_download {
+                        "downloading"
+                    } else {
+                        "available"
+                    }
+                    .into();
                 }
             });
-            emit_state(app);
-
             if should_auto_download {
                 if let Err(err) = download_installer(app) {
                     with_state(app, |s| {
                         s.status = "available".into();
                         s.download_speed = 0;
-                        if manual {
-                            s.error = Some(err);
-                        }
+                        s.error = Some(err);
                     });
-                    emit_state(app);
                 }
             }
         }
         Ok(_) => {
             with_state(app, |s| {
+                *s = UpdateState::new(current_version);
                 s.last_checked = Some(unix_now());
-                s.error = None;
-                if manual {
-                    s.status = "up_to_date".into();
-                } else if s.status == "checking" {
-                    s.status = "idle".into();
-                }
+                s.status = "up_to_date".into();
             });
-            emit_state(app);
         }
         Err(err) => {
             with_state(app, |s| {
                 s.last_checked = Some(unix_now());
-                if manual {
-                    s.status = "error".into();
-                    s.error = Some(err);
+                s.status = if s.asset_url.is_some() {
+                    "available"
+                } else {
+                    "error"
                 }
+                .into();
+                s.error = Some(err);
             });
-            if manual {
-                emit_state(app);
-            }
         }
     }
 
+    // Never advertise a ready button while this operation still owns the lock.
     with_state(app, |s| s.in_flight = false);
+    emit_state(app);
 }
 
 fn spawn_installer_and_exit(app: &AppHandle, installer: &Path) -> Result<(), String> {
@@ -539,7 +537,7 @@ pub fn spawn(app: AppHandle) {
     thread::spawn(move || {
         thread::sleep(INITIAL_CHECK_DELAY);
         loop {
-            check_internal(&app, false);
+            check_internal(&app);
             thread::sleep(CHECK_INTERVAL);
         }
     });
@@ -553,7 +551,7 @@ pub fn update_status(app: AppHandle) -> Value {
 #[tauri::command]
 pub fn check_for_updates(app: AppHandle) -> Result<(), String> {
     thread::spawn(move || {
-        check_internal(&app, true);
+        check_internal(&app);
     });
     Ok(())
 }
@@ -570,13 +568,15 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
         if s.in_flight {
             return Err("An update operation is already in progress.".into());
         }
-        if s.asset_url.is_none() && s.downloaded_path.is_none() {
+        if s.asset_url.is_none() || s.asset_sha256.is_none() {
             return Err("No downloadable update is ready yet. Check for updates first.".into());
         }
         s.in_flight = true;
+        s.status = "downloading".into();
         s.error = None;
         Ok(())
     })?;
+    emit_state(&app);
 
     thread::spawn(move || {
         let installer_res = download_installer(&app);
@@ -586,7 +586,7 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
                 emit_state(&app);
                 if let Err(err) = spawn_installer_and_exit(&app, &path) {
                     with_state(&app, |s| {
-                        s.status = "error".into();
+                        s.status = "ready".into();
                         s.error = Some(err);
                         s.in_flight = false;
                     });
@@ -595,7 +595,7 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
             }
             Err(err) => {
                 with_state(&app, |s| {
-                    s.status = "error".into();
+                    s.status = "available".into();
                     s.error = Some(err);
                     s.in_flight = false;
                 });

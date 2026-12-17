@@ -36,7 +36,9 @@ export function UpdateModal({ session: s }: { session: Session }) {
 
   const downloading = u.status === "downloading"
   const installing = u.status === "installing"
-  const busy = downloading || installing
+  const checking = u.status === "checking"
+  const busy = downloading || installing || checking
+  const blocked = !!s.engine.mode || s.engine.stopping || s.engine.downloading || !!s.engine.modelDownload
   const lines = formatReleaseNotes(u.releaseNotes)
   const pct = Math.min(100, Math.max(0, u.downloadPct || 0))
   const speed = speedLabel(u.downloadSpeed)
@@ -136,10 +138,10 @@ export function UpdateModal({ session: s }: { session: Session }) {
                 <Download size={15} />
               )
             }
-            disabled={busy || !!s.engine.mode}
+            disabled={busy || blocked || !u.assetName}
             onClick={() => s.installUpdate()}
           >
-            {installing
+            {checking ? "Checking…" : installing
               ? "Restarting…"
               : downloading
                 ? "Downloading…"
@@ -148,8 +150,8 @@ export function UpdateModal({ session: s }: { session: Session }) {
                   : "Download & Install"}
           </Button>
         </footer>
-        {!!s.engine.mode && (
-          <small className="update-busy-note">Stop active dictation to apply the update.</small>
+        {blocked && (
+          <small className="update-busy-note">Finish dictation or model setup before updating.</small>
         )}
       </div>
     </div>

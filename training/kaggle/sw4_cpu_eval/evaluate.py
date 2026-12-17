@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -79,12 +80,26 @@ def replay(tmp):
 
     auth = next(Path("/kaggle/input").rglob("sw2-hf-auth/hf_token.txt"))
     token = auth.read_text().strip()
-    info = HfApi(token=token).model_info(CHECKPOINTS)
+    api = HfApi(token=token)
     prefix = "exp3_shofo_full_unfreeze"
-    if not info.private or not any(
-        f.rfilename == prefix + "/onnx_parity.json" for f in info.siblings
-    ):
-        raise RuntimeError("Require a complete private experiment 3 export")
+    if not api.model_info(CHECKPOINTS).private:
+        raise RuntimeError("Require private checkpoints")
+
+    def exported_revision():
+        required = {
+            prefix + "/onnx_parity.json",
+            prefix + "/best/sw4_encoder_ctc.int8.onnx",
+            prefix + "/best/sw4_decoder_attn.int8.onnx",
+        }
+        for _ in range(45):
+            info = api.model_info(CHECKPOINTS)
+            if not info.private:
+                raise RuntimeError("Require private checkpoints")
+            if required.issubset(f.rfilename for f in info.siblings):
+                return info.sha
+            print("Baselines scored. Waiting for the private export.", flush=True)
+            time.sleep(60)
+        raise TimeoutError("Experiment 3 export incomplete")
 
     def fetch(repo, name, revision, kind="model"):
         return Path(hf_hub_download(repo, name, repo_type=kind, token=token, revision=revision))
@@ -124,8 +139,10 @@ def replay(tmp):
     for label, directory, sha in [
         ("v3_rescored", None, V3),
         ("exp2", "exp2_unfreeze_shofo250", EXP2),
-        ("exp3", prefix, info.sha),
+        ("exp3", prefix, None),
     ]:
+        if sha is None:
+            sha = exported_revision()
         bundle = tmp / label
         bundle.mkdir()
         (bundle / "tokens.json").symlink_to(shared / "tokens.json")

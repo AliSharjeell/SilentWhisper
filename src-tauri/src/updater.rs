@@ -201,6 +201,12 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn verified_cache(path: &Path, size: u64, digest: &str) -> bool {
+    size > 0
+        && fs::metadata(path).is_ok_and(|m| m.len() == size)
+        && file_sha256(path).as_deref() == Ok(digest)
+}
+
 fn updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
@@ -254,9 +260,7 @@ fn download_installer(app: &AppHandle) -> Result<PathBuf, String> {
 
     // Reuse previously downloaded & verified installer if already on disk
     if final_path.is_file() {
-        let valid = fs::metadata(&final_path).is_ok_and(|m| m.len() == expected_size)
-            && file_sha256(&final_path).as_deref() == Ok(expected_sha.as_str());
-        if valid {
+        if verified_cache(&final_path, expected_size, &expected_sha) {
             with_state(app, |s| {
                 s.downloaded_path = Some(final_path.clone());
                 s.status = "ready".into();
@@ -643,5 +647,34 @@ mod tests {
         let picked = pick_windows_installer(&assets).unwrap();
         assert_eq!(picked.name, "Silent.Whisper_2.0.0_x64-setup.exe");
         assert!(extract_sha256(&picked.digest).is_some());
+    }
+
+    #[test]
+    fn rejects_unverified_and_wrong_architecture_assets() {
+        let mut asset = GithubAsset {
+            name: "Silent.Whisper_3.0.1_x64-setup.exe".into(),
+            browser_download_url: String::new(),
+            size: 100,
+            digest: None,
+        };
+        assert!(pick_windows_installer(std::slice::from_ref(&asset)).is_none());
+        asset.digest = Some("sha256:xyz".into());
+        assert!(pick_windows_installer(std::slice::from_ref(&asset)).is_none());
+        asset.digest = Some("a".repeat(64));
+        asset.name = "Silent.Whisper_3.0.1_arm64-setup.exe".into();
+        assert!(pick_windows_installer(&[asset]).is_none());
+    }
+
+    #[test]
+    fn rejects_truncated_or_tampered_cached_setup() {
+        let path = std::env::temp_dir().join(format!("sw-cache-{}.tmp", std::process::id()));
+        fs::write(&path, b"abc").unwrap();
+        let digest = file_sha256(&path).unwrap();
+        assert!(verified_cache(&path, 3, &digest));
+        assert!(!verified_cache(&path, 4, &digest));
+        fs::write(&path, b"bad").unwrap();
+        assert!(!verified_cache(&path, 3, &digest));
+        fs::remove_file(&path).unwrap();
+        assert!(!verified_cache(&path, 3, &digest));
     }
 }

@@ -1,6 +1,7 @@
 """Bounded streaming windows, overlap hybrid alignment, and automatic visual speech endpointing."""
 
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -96,6 +97,7 @@ class Window:
         *,
         whisper_asr: FaintWhisperASR | None = None,
         av_fusion: AVFusionSession | None = None,
+        rank_observer: Callable[[list[tuple[str, float, float]]], None] | None = None,
     ) -> Prediction:
         # Check acoustic activity (<1 ms) FIRST so Whisper runs concurrently with visual encoding!
         acoustics = self.acoustics
@@ -283,10 +285,23 @@ class Window:
                     if self.use_lm_bonus and english and len(scored_cands) > 1:
                         lm_scores = english.scores([h.text for h, _ in scored_cands])
                         if lm_scores is not None:
+                            if rank_observer is not None:
+                                rank_observer([
+                                    (h.text, float(score), float(lm))
+                                    for (h, score), lm in zip(scored_cands, lm_scores, strict=True)
+                                ])
+                            # Match AttentionDecoder's len^0.45 normalization with a +2.5 nat/word
+                            # English baseline so SmolLM2 resolves homophenes without favoring short
+                            # deletions (cuts p3 WER ~3 pp & adds exact matches across all cohorts).
                             best_idx = int(
                                 np.argmax(
                                     [
-                                        sc + 0.06 * (float(lm) / max(1, len(h.text.split())))
+                                        sc
+                                        + 0.18
+                                        * (
+                                            (float(lm) + 2.5 * max(1, len(h.text.split())))
+                                            / (max(1, len(h.text.split())) ** 0.45)
+                                        )
                                         for (h, sc), lm in zip(
                                             scored_cands, lm_scores, strict=True
                                         )

@@ -306,3 +306,59 @@ def test_whisper_runs_off_capture_thread_and_boost_off_never_opens_mic(monkeypat
     assert mic_opens == 0, "Microphone must never be opened when faint_whisper=False"
     assert (capture_finished_at - t0) < 0.2, "Capture loop must finish without blocking on decoder"
     assert any(c.final for c in captions)
+
+
+def test_smollm_rescoring_resolves_homophenes_without_favoring_truncation():
+    """SW4 Track A1: length-centered SmolLM2 rescoring fixes homophenes without preferring short cuts."""
+    tokens = ["<blank>", "<unk>", "▁hello", "<eos>"]
+
+    class TwoCandReader:
+        attention = object()
+
+        def __init__(self, hyps):
+            self.tokens = tokens
+            self._hyps = hyps
+
+        def predict_features(self, crops):
+            lp = np.full((len(crops), len(tokens)), -8.0, dtype=np.float32)
+            lp[:, 0] = -0.05
+            lp[5, 2] = -0.02
+            lp[5, 0] = -6.0
+            return np.zeros((1, len(crops), 8), dtype=np.float32), lp
+
+        def decode_hybrid_hyps(self, _enc, _lp, beam_size=4):
+            return list(self._hyps)
+
+    class MapScorer:
+        def __init__(self, table):
+            self._table = table
+
+        def scores(self, texts):
+            return [self._table.get(t, -40.0) for t in texts]
+
+    crops = np.zeros((30, 88, 88), dtype=np.uint8)
+
+    # Case 1: Near-tied homophene beams — natural English phrase ("open the file") beats
+    # visually similar nonsense ("open the pile") under SmolLM2 rescoring.
+    homophene_reader = TwoCandReader(
+        [
+            Hypothesis("open the pile", (2,), -2.0, -2.0, -2.10),
+            Hypothesis("open the file", (2,), -2.1, -2.1, -2.35),
+        ]
+    )
+    homophene_lm = MapScorer({"open the pile": -18.5, "open the file": -7.2})
+    pred = Window(crops, True).recognize(homophene_reader, english=homophene_lm)
+    assert pred.ranked == "open the file"
+
+    # Case 2: Complete natural 4-word utterance vs truncated 1-word deletion —
+    # length-centered rescoring (+2.5 nat/word over nw**0.45) must NOT let a 1-word stub
+    # override a fluent complete sentence.
+    trunc_reader = TwoCandReader(
+        [
+            Hypothesis("what is your name", (2,), -2.0, -2.0, -2.20),
+            Hypothesis("what", (2,), -2.3, -2.3, -2.25),
+        ]
+    )
+    trunc_lm = MapScorer({"what is your name": -8.0, "what": -4.0})
+    pred_full = Window(crops, True).recognize(trunc_reader, english=trunc_lm)
+    assert pred_full.ranked == "what is your name"

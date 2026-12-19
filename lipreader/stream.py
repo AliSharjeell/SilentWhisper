@@ -292,7 +292,7 @@ class Window:
                                 ])
                             # Match AttentionDecoder's len^0.45 normalization with a +2.5 nat/word
                             # English baseline so SmolLM2 resolves homophenes without favoring short
-                            # deletions (cuts p3 WER ~3 pp & adds exact matches across all cohorts).
+                            # deletions.
                             best_idx = int(
                                 np.argmax(
                                     [

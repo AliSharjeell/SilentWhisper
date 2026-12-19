@@ -615,7 +615,7 @@ class FaintWhisperASR:
         # 1. Explicit model_id or model_prefix routing for SW3 KV-cached Whisper ONNX
         if model_prefix:
             kv_prefixes: list[str] = [model_prefix]
-        elif model_id == "sw3-pro":
+        elif model_id in ("sw35", "sw3-pro"):
             kv_prefixes = ["sw3_small_en"]
         elif model_id == "sw3-flash":
             kv_prefixes = ["sw3_base_en"]
@@ -642,7 +642,7 @@ class FaintWhisperASR:
                 self.available = True
                 return
 
-        if model_prefix is not None or model_id in ("sw3-pro", "sw3-flash"):
+        if model_prefix is not None or model_id in ("sw35", "sw3-pro", "sw3-flash"):
             return
 
         # 2. SW2 legacy full-recompute Whisper ONNX

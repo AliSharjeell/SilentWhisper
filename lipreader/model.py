@@ -69,7 +69,16 @@ class Reader:
         sw2_decoder = directory / "sw2_decoder_attn.int8.onnx"
         sw1_encoder = directory / "lipread_ctc.int8.onnx"
 
-        if model_id in ("sw3-pro", "sw3-flash"):
+        sw35 = directory / "sw35_encoder_ctc.int8.onnx"
+        if model_id is None and (sw35.is_file() or not any(p.is_file() for p in (sw3_encoder,sw2_encoder,sw1_encoder))):
+            model_id = "sw35"
+        if model_id == "sw35":
+            encoder_path = sw35
+            decoder_path = directory / "sw35_decoder_attn.int8.onnx"
+            if not encoder_path.is_file() or not decoder_path.is_file():
+                ensure_models(directory, model_id=model_id)
+            self.model_version = "sw3"
+        elif model_id in ("sw3-pro", "sw3-flash"):
             if not sw3_encoder.is_file():
                 ensure_models(directory, model_id=model_id)
             encoder_path = sw3_encoder

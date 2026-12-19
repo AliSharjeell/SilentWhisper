@@ -1,4 +1,4 @@
-"""Fetch, verify, switch, and manage local Silent Whisper INT8 ONNX model bundles (v1, v2, v3 Flash, v3 Pro)."""
+"""Fetch, verify, switch, and manage local Silent Whisper INT8 ONNX model bundles (v1, v2, v3 Flash, v3 Pro, v3.5)."""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ MODELS = Path(_ENV_MODELS) if _ENV_MODELS else (ROOT / "models")
 HF_REPO_V1 = "alisharjeell/SilentWhisper1"
 HF_REPO_V2 = "alisharjeell/SilentWhisper2"
 HF_REPO_V3 = "alisharjeell/SilentWhisper3"
-HF_REPO = HF_REPO_V3
+HF_REPO = "alisharjeell/SilentWhisper3.5"
 
-DEFAULT_MODEL_ID = "sw3-pro"
-MODEL_IDS = ("sw3-pro", "sw3-flash", "sw2", "sw1")
+DEFAULT_MODEL_ID = "sw35"
+MODEL_IDS = ("sw35", "sw3-pro", "sw3-flash", "sw2", "sw1")
 
 RANGE_WORKERS = 6
 RANGE_THRESHOLD = 8 * 1024 * 1024
@@ -32,9 +32,11 @@ CHUNK_SIZE = 512 * 1024
 BASE_V1 = f"https://huggingface.co/{HF_REPO_V1}/resolve/main"
 BASE_V2 = f"https://huggingface.co/{HF_REPO_V2}/resolve/main"
 BASE_V3 = f"https://huggingface.co/{HF_REPO_V3}/resolve/main"
-BASE = BASE_V3
+BASE = f"https://huggingface.co/{HF_REPO}/resolve/main"
 
 FRIENDLY_NAMES = {
+    "sw35_encoder_ctc.int8.onnx": "SW 3.5 visual encoder",
+    "sw35_decoder_attn.int8.onnx": "SW 3.5 attention decoder",
     "tokens.json": "Visual vocabulary",
     "lipread_ctc.int8.onnx": "SW 1 Visual Encoder (CTC · 194 MB)",
     "sw2_encoder_ctc.int8.onnx": "SW 2 Visual Encoder (Conformer · 220 MB)",
@@ -152,9 +154,21 @@ SW1_FILES = {
     ),
 }
 
-# Default bundle for direct `ensure_models()` calls: Silent Whisper 3 Pro.
+# Only the two visual graphs differ from Pro. Reuse verified shared files.
+SW35_VISUAL_FILES = {
+    "tokens.json": _TOKENS_ENTRY,
+    "sw35_encoder_ctc.int8.onnx": (
+        "5f34a6b4a62e0f78b39715bd668197fda4577b6c571bcf534d1b2e65da348646",
+        "sw35_encoder_ctc.int8.onnx", 328_697_338,
+    ),
+    "sw35_decoder_attn.int8.onnx": (
+        "dea0c12f73329d2f07b6e3be0c63666518de1a692bcf95232a9dfbb5c55fe107",
+        "sw35_decoder_attn.int8.onnx", 92_340_526,
+    ),
+}
+
 FILES: dict[str, str | tuple[str, str, int]] = {
-    **SW3_VISUAL_FILES,
+    **SW35_VISUAL_FILES,
     **SW3_PRO_ACOUSTIC_FILES,
 }
 
@@ -196,12 +210,23 @@ LEGACY_ENGLISH_FILES = {
 }
 
 MODEL_CATALOG: dict[str, dict] = {
+    "sw35": {
+        "id": "sw35",
+        "name": "Silent Whisper 3.5",
+        "shortName": "SW 3.5",
+        "badge": "Recommended",
+        "description": "Grid1 visual model with Pro whisper recognition",
+        "repo": HF_REPO,
+        "base": BASE,
+        "files": FILES,
+        "supports_faint_whisper": True,
+    },
     "sw3-pro": {
         "id": "sw3-pro",
         "name": "Silent Whisper 3 Pro",
         "shortName": "SW 3 Pro",
-        "badge": "Recommended",
-        "description": "Best accuracy · 4.2% Whisper WER & long coding",
+        "badge": "Pro",
+        "description": "Original 3 Pro visual and whisper models",
         "repo": HF_REPO_V3,
         "base": BASE_V3,
         "files": {**SW3_VISUAL_FILES, **SW3_PRO_ACOUSTIC_FILES},
@@ -270,11 +295,12 @@ def model_file_specs(model_id: str | None = None) -> list[tuple[str, str, str, s
     """Return `(base, remote_name, digest, local_name, size, mirror_base)` for a full model bundle."""
     mid = normalize_model_id(model_id)
     entry_meta = MODEL_CATALOG[mid]
-    mirror = entry_meta["base"]
+    mirror = BASE_V3 if mid == "sw35" else entry_meta["base"]
     specs: list[tuple[str, str, str, str, int, str]] = []
     for remote_name, entry in entry_meta["files"].items():
         digest, local_name, size = _spec(remote_name, entry)
-        specs.append((entry_meta["base"], remote_name, digest, local_name, size, mirror))
+        origin = entry_meta["base"] if remote_name.startswith("sw35_") else mirror
+        specs.append((origin, remote_name, digest, local_name, size, origin))
     for remote_name, entry in ENGLISH_FILES.items():
         digest, local_name, size = _spec(remote_name, entry)
         specs.append((ENGLISH_BASE, remote_name, digest, local_name, size, mirror))
@@ -563,11 +589,12 @@ def ensure_models(
             if on_progress:
                 on_progress(FRIENDLY_NAMES.get(local_name, local_name), done, grand_total)
             continue
+        origin = BASE_V3 if base == BASE and remote_name in {"tokens.json", *SW3_PRO_ACOUSTIC_FILES} else base
         mirror = os.environ.get("SILENT_WHISPER_HF_BASE")
         urls = (
-            [f"{mirror}/{local_name}", f"{base}/{remote_name}"]
+            [f"{mirror}/{local_name}", f"{origin}/{remote_name}"]
             if mirror
-            else [f"{base}/{remote_name}"]
+            else [f"{origin}/{remote_name}"]
         )
         last_err = None
         for url in urls:

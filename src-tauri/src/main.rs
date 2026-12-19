@@ -117,11 +117,25 @@ fn pick_video(app: AppHandle) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
-    Ok(Some(String::from_utf16_lossy(&buffer[..length])))
+    let path = String::from_utf16_lossy(&buffer[..length]);
+    app.asset_protocol_scope().allow_file(&path).map_err(|e| e.to_string())?;
+    Ok(Some(path))
 }
 
 #[tauri::command]
 fn start_video(app: AppHandle, source: Value) -> Result<(), String> {
+    let source = match source["kind"].as_str() {
+        Some("file") => {
+            let path = source["videoPath"].as_str().ok_or("Choose a video first.")?;
+            if !app.asset_protocol_scope().is_allowed(std::path::Path::new(path)) {
+                return Err("Choose this file in the video picker first.".into());
+            }
+            json!({"kind":"file","videoPath":path,"startTime":source["startTime"].as_f64().unwrap_or(0.0)})
+        }
+        Some("window") => json!({"kind":"window","windowId":source["windowId"]}),
+        Some("monitor") => json!({"kind":"monitor","monitorId":source["monitorId"]}),
+        _ => return Err("Unsupported capture source.".into()),
+    };
     let prefs = app.state::<Mutex<Settings>>().lock().unwrap().clone();
     {
         let shared = app.state::<Shared>();

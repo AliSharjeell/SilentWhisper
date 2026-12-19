@@ -390,8 +390,6 @@ def monitor_frames(monitor_id: str, stop: Event):
         monitors = _monitors()
         match = next((item for item in monitors if item["id"] == monitor_id), None)
         if match is None:
-            match = next((item for item in monitors if item["primary"]), None)
-        if match is None:
             raise ValueError("That screen is no longer available.")
         camera = _dxcam_for_monitor(match["id"])
         if camera is not None:

@@ -43,7 +43,7 @@ function App() {
           Silent Whisper
         </div>
         <nav>{pages.map(({label,icon:Icon}, i) =>
-          <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
+          <button key={label} disabled={e.mode === "video" && i !== 1} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}
             {i === 0 && (e.mode === "test" || e.mode === "live" || e.mode === "replay") && <i className="dot"/>}
             {i === 1 && e.mode === "video" && <i className="dot"/>}

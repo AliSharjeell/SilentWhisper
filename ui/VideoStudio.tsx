@@ -30,7 +30,7 @@ export function VideoStudio({session:s}: {session:Session}) {
   const pendingStart = useRef<number | null>(null)
   const e = s.engine
   const active = e.mode === "video"
-  const busy = !e.ready
+  const busy = !e.ready || (!!e.mode && !active)
   const monitors = s.captureSources.monitors
   const windows = s.captureSources.windows
   const live = s.text.trim()
@@ -128,7 +128,7 @@ export function VideoStudio({session:s}: {session:Session}) {
     }
     if (active) {
       pendingStart.current = video.currentTime
-      stopVideo()
+      invoke("stop").catch(error => s.setNotice(String(error)))
       return
     }
     startFile(video.currentTime)
@@ -218,7 +218,7 @@ export function VideoStudio({session:s}: {session:Session}) {
         {kind === "file" ? (
           path ? (
             <video key={path} ref={videoRef} className="player" controls src={convertFileSrc(path)}
-              onPlay={onPlay} onPause={onPause} onEnded={onPause} onSeeked={onSeeked}/>
+              onError={() => s.setNotice("Cannot play this video. Try an H.264 MP4 file.")} onPlay={onPlay} onPause={onPause} onEnded={onPause} onSeeked={onSeeked}/>
           ) : (
             <div className="start">
               <p className="video-empty">Choose a video file to play it here with live captions.</p>

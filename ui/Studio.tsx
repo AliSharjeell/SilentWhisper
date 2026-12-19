@@ -48,7 +48,7 @@ export function Studio({session:s}: {session:Session}) {
   const [large, setLarge] = useState(false)
   const {engine:e, frame:f, settings:p} = s
   const active = !!e.mode
-  const busy = e.stopping || !e.ready
+  const busy = !e.ready
   const waiting = active && !f
   useEffect(() => {
     function close(event:KeyboardEvent) { if (event.key === "Escape") setLarge(false) }

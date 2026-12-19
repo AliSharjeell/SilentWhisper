@@ -40,4 +40,18 @@
   scrollbar-width: thin; user-select: text; caret-color: var(--accent); }
 .transcript textarea::placeholder { color: var(--faint); }
 .transcript .draft { color: var(--accent); }
+.video-pane { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+.video-pane .video-stage { flex: 1; min-height: 0; }
+.video-pane .player { position: relative; width: 100%; height: 100%; max-height: 100%; object-fit: contain;
+  background: #000; border-radius: inherit; }
+.video-empty { font-size: 13px; color: #ffffffb8; max-width: 330px; text-align: center; }
+.source-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.source-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); }
+.source-tabs button { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); }
+.source-tabs button:hover { color: var(--ink); }
+.source-tabs button.on { background: var(--active); color: var(--ink); box-shadow: 0 1px 3px #00000014; }
+.source-bar .select { max-width: 230px; }
+.source-bar .select select { max-width: 230px; }
+.source-bar .lg-button { height: 34px; }
 @media (max-height: 680px) { .studio { gap: 12px; } .transcript { padding-block: 12px; } }

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Switch } from "glisse"
 import {
-  AudioLines, CircleAlert, Globe2, Keyboard, Mic, Minus, Settings2,
+  AudioLines, CircleAlert, Clapperboard, Globe2, Keyboard, Mic, Minus, Settings2,
   Square, X
 } from "lucide-react"
 import { useEngine } from "./engine"
@@ -12,6 +12,7 @@ import { ModelPicker } from "./ModelPicker"
 import { Settings, Keys, Recorder, Theme } from "./Settings"
 import { Onboarding } from "./Onboarding"
 import { Studio } from "./Studio"
+import { VideoStudio } from "./VideoStudio"
 import { Notch } from "./Notch"
 import { SidebarUpdatePill, UpdateModal } from "./UpdateModal"
 import logoUrl from "../docs/logo.png"
@@ -19,6 +20,7 @@ import "./style.css"
 
 const pages = [
   {label:"Dictation", icon:AudioLines},
+  {label:"Video", icon:Clapperboard},
   {label:"Settings", icon:Settings2}
 ]
 const win = getCurrentWindow()
@@ -29,7 +31,7 @@ function App() {
   const {engine:e, settings:p} = s
   const alert = e.failure || s.notice
   useEffect(() => {
-    if (e.mode) setPage(0)
+    if (e.mode === "test" || e.mode === "live" || e.mode === "replay") setPage(0)
   }, [e.mode])
   const activeModelMeta = e.models.find(m => m.id === e.modelId)
   const supportsFaint = activeModelMeta ? activeModelMeta.supportsFaintWhisper : e.modelId !== "sw1"
@@ -43,7 +45,8 @@ function App() {
         <nav>{pages.map(({label,icon:Icon}, i) =>
           <button key={label} aria-current={page === i ? "page" : undefined} onClick={() => setPage(i)}>
             <Icon size={18}/>{label}
-            {i === 0 && !!e.mode && <i className="dot"/>}
+            {i === 0 && (e.mode === "test" || e.mode === "live" || e.mode === "replay") && <i className="dot"/>}
+            {i === 1 && e.mode === "video" && <i className="dot"/>}
           </button>)}</nav>
         <div className="spacer" data-tauri-drag-region/>
         <SidebarUpdatePill session={s}/>
@@ -71,6 +74,7 @@ function App() {
           <h1>{pages[page].label}</h1>
           <span className="language"><Globe2 size={15}/>English</span>
         </header>
+        {page === 1 && <div className="hint">Play a video, or capture a screen or window, to see live captions.</div>}
         {page === 0 && <div className="hint">{e.mode === "live" ?
           <>Press <Keys shortcut={p.shortcut}/> again to finish this paragraph.</> :
           e.mode ? "Camera preview active. Text stays in this window." :
@@ -79,7 +83,7 @@ function App() {
         {alert && <div className="notice"><CircleAlert size={17}/>{alert}
           {!e.failure && <button className="icon" aria-label="Dismiss" onClick={() => s.setNotice("")}><X size={14}/></button>}
         </div>}
-        {e.onboarding ? <Onboarding session={s}/> : page === 1 ? <Settings session={s}/> : <Studio session={s}/>}
+        {e.onboarding ? <Onboarding session={s}/> : page === 2 ? <Settings session={s}/> : page === 1 ? <VideoStudio session={s}/> : <Studio session={s}/>}
       </div>
     </main>
     <UpdateModal session={s}/>

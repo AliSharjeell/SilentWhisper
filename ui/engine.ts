@@ -172,7 +172,10 @@ export type AppUpdate = {
   error: string | null
 }
 
-type Mode = "" | "test" | "live" | "replay"
+type Mode = "" | "test" | "live" | "replay" | "video"
+export type CaptureMonitor = { id: string, name: string, width: number, height: number, primary: boolean }
+export type CaptureWindow = { id: number, title: string }
+export type CaptureSources = { monitors: CaptureMonitor[], windows: CaptureWindow[] }
 type Stage = "" | "idle" | "uv" | "python" | "models" | "loading"
 type Engine = {
   ready: boolean
@@ -223,7 +226,8 @@ export type Update = Frame |
   { type: "done", text: string, canLearn: boolean } |
   { type: "learned" | "loading" | "unloaded" } |
   { type: "warning" | "error" | "offline", message: string } |
-  { type: "bound" | "stopping" | "tracking" }
+  { type: "bound" | "stopping" | "tracking" } |
+  { type: "capture_sources", monitors: CaptureMonitor[], windows: CaptureWindow[] }
 
 export function useEvents(callback: (event: Update) => void, mount?: () => void) {
   useEffect(() => {
@@ -266,6 +270,7 @@ export function useEngine() {
     modelId: "sw3-pro", modelName: "Silent Whisper 3 Pro", models: DEFAULT_MODELS, modelDownload: null
   })
   const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] })
+  const [captureSources, setCaptureSources] = useState<CaptureSources>({ monitors: [], windows: [] })
   const [appUpdate, setAppUpdate] = useState<AppUpdate>(DEFAULT_UPDATE)
   const [updatePopupOpen, setUpdatePopupOpen] = useState(false)
   const dismissedVersionRef = useRef<string | null>(null)
@@ -446,6 +451,12 @@ export function useEngine() {
         setLearned(true)
         setExample("")
         break
+      case "capture_sources":
+        setCaptureSources({
+          monitors: Array.isArray(event.monitors) ? event.monitors : [],
+          windows: Array.isArray(event.windows) ? event.windows : [],
+        })
+        break
       case "preview": setFrame(event); break
       case "caption":
         setText(event.text)
@@ -535,6 +546,9 @@ export function useEngine() {
   function refreshDevices() {
     invoke("list_devices").catch(() => {})
   }
+  function refreshCaptureSources() {
+    invoke("list_capture_sources").catch(error => setNotice(String(error)))
+  }
   function checkForUpdates() {
     dismissedVersionRef.current = null
     invoke("check_for_updates").catch(error => {
@@ -563,7 +577,7 @@ export function useEngine() {
     settings, engine, devices, appUpdate, updatePopupOpen, setUpdatePopupOpen,
     notice, frame, text, since, draft, latency, writing,
     toggle, setText, setNotice, save, correct, installModels, selectModel, deleteModel,
-    refreshDevices, checkForUpdates, installUpdate, dismissUpdate, openUpdatePage,
+    refreshDevices, captureSources, refreshCaptureSources, checkForUpdates, installUpdate, dismissUpdate, openUpdatePage,
     example, learned
   }
 }

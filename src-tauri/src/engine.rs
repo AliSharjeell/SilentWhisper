@@ -331,6 +331,13 @@ impl Engine {
         self.write(json!({"action": "list_devices"}))
     }
 
+    pub fn request_capture_sources(&mut self) -> Result<(), String> {
+        if self.child.is_none() {
+            return Ok(());
+        }
+        self.write(json!({"action": "list_capture_sources"}))
+    }
+
     fn write(&mut self, msg: Value) -> Result<(), String> {
         let pipe = self
             .child
@@ -372,6 +379,7 @@ impl Engine {
         mode: &str,
         hwnd: isize,
         settings: &crate::Settings,
+        extra: Value,
     ) -> Result<(), String> {
         if !self.ready || !self.mode.is_empty() {
             return Err("Wait for the model to be ready.".into());
@@ -379,7 +387,7 @@ impl Engine {
         if mode == "replay" && !self.replay {
             return Err("No local test.mp4 found".into());
         }
-        self.write(json!({
+        let mut msg = json!({
             "action": "start",
             "mode": mode,
             "hwnd": hwnd,
@@ -389,7 +397,13 @@ impl Engine {
             "microphone": settings.microphone,
             "vocabulary": settings.vocabulary,
             "unloadMinutes": settings.unload_minutes
-        }))?;
+        });
+        if let (Some(target), Some(extra)) = (msg.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        self.write(msg)?;
         self.mode = mode.into();
         self.generation += 1;
         Ok(())

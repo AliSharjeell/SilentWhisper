@@ -240,7 +240,7 @@ export function useEvents(callback: (event: Update) => void, mount?: () => void)
 
 const DEFAULT_UPDATE: AppUpdate = {
   status: "idle",
-  currentVersion: "3.0.0",
+  currentVersion: "3.5.0",
   latestVersion: null,
   releaseName: null,
   releaseNotes: null,

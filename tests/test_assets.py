@@ -90,3 +90,24 @@ def test_multi_model_catalog_and_safe_shared_file_deletion(tmp_path):
     # Shared sw3 visual encoder is still intact
     assert (tmp_path / "sw3_encoder_ctc.int8.onnx").is_file()
     assert not (tmp_path / "sw3_base_en_encoder.int8.onnx").is_file()
+
+
+def test_grid1_install_is_incremental_and_keeps_pro(tmp_path):
+    assert assets.DEFAULT_MODEL_ID == "sw35"
+    pro = {s[3]: s for s in assets.model_file_specs("sw3-pro")}
+    new = {s[3]: s for s in assets.model_file_specs("sw35")}
+    unique = new.keys() - pro.keys()
+    assert unique == {"sw35_encoder_ctc.int8.onnx", "sw35_decoder_attn.int8.onnx"}
+    for name in new.keys() & pro.keys():
+        assert new[name] == pro[name]
+    for name, spec in pro.items():
+        with (tmp_path / name).open("wb") as f:
+            f.truncate(spec[4])
+    assert assets.missing_bytes_fast(tmp_path, "sw35") == 421_037_864
+    for name in unique:
+        assert new[name][0].endswith("/SilentWhisper3.5/resolve/main")
+        with (tmp_path / name).open("wb") as f:
+            f.truncate(new[name][4])
+    assets.delete_model_bundle("sw35", tmp_path, active_model="sw3-pro")
+    assert assets.models_ready(tmp_path, "sw3-pro")
+    assert not assets.models_ready(tmp_path, "sw35")

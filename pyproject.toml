@@ -5,6 +5,7 @@ description = "Local English visual and faint-whisper dictation for a laptop web
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "comtypes>=1.4 ; sys_platform == 'win32'",
+    "dxcam>=0.3,<0.4 ; sys_platform == 'win32'",
     "mediapipe==0.10.21",
     "numpy>=1.26,<2",
     "onnxruntime>=1.22,<2",

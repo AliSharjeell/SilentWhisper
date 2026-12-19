@@ -4,22 +4,22 @@
   <img src="docs/logo.png" alt="Kespora Silent Whisper logo" width="92" />
 </a>
 
-# Kespora Silent Whisper 3
+# Kespora Silent Whisper 3.5
 
 ### Speak silently. *Type anywhere.*
 
-**Mouth words to your webcam &amp; dictate without speaking to type in any Windows app. Everything runs 100% locally on your CPU with Silent Whisper 3 Pro &amp; 3 Flash.**
+**Mouth words to your webcam &amp; dictate without speaking to type in any Windows app. Caption a local video, a screen or a window. Recognition runs locally on your CPU.**
 
 <p>
   <a href="https://kespora.co"><b>Website</b></a> &nbsp;·&nbsp;
-  <a href="https://huggingface.co/alisharjeell/SilentWhisper3"><b>HuggingFace Models (SW 3)</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v3.0.1)</b></a> &nbsp;·&nbsp;
-  <a href="#progress-across-generations"><b>SW 1 → SW 3 Benchmarks</b></a> &nbsp;·&nbsp;
+  <a href="https://huggingface.co/alisharjeell/SilentWhisper3.5"><b>Hugging Face (3.5)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/AliSharjeell/SilentWhisper/releases/latest"><b>Windows Installer (v3.5.0)</b></a> &nbsp;·&nbsp;
+  <a href="#progress-across-generations"><b>SW 1 → SW 3.5 Benchmarks</b></a> &nbsp;·&nbsp;
   <a href="#architecture-evolution"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="#roadmap"><b>Roadmap</b></a>
 </p>
 
-<sub>Choose <b>Silent Whisper 3 Pro</b> (default &amp; recommended) or <b>Silent Whisper 3 Flash</b> (sub-second CPU) during onboarding — or switch between <b>3 Pro, 3 Flash, 2, and 1</b> anytime from the sidebar model menu.</sub>
+<sub>Choose 3.5 or 3 Flash on first launch. Open the sidebar model menu to switch among 3.5, 3 Pro, 3 Flash, 2 and 1.</sub>
 
 <br />
 
@@ -33,10 +33,26 @@
 
 ---
 
+## What's new in 3.5
+
+**Video** reads lip movements from a local video, a display or a selected window. Pick a file and press play, or choose a screen or window and start capture. Keep one face clearly visible. Stop to review and copy the transcript. Video mode does not transcribe the soundtrack or use the microphone. Codec support depends on the Windows player and OpenCV. Use footage you have permission to process.
+
+**Grid1** pairs an adapted visual Conformer with its matching attention decoder and reuses 3 Pro's optional whisper model. The English scorer accounts for candidate length. The experimental mixed ranker and long-form second pass remain research features.
+
+| Development replay | 3 Pro errors | 3.5 errors | 3.5 word error rate |
+|---|---:|---:|---:|
+| Silent, 58 personal takes | 274 / 400 | 233 / 400 | 58.25% |
+| Silent, 57 takes from another speaker | 212 / 410 | 164 / 410 | 40.00% |
+| Short whispers with Boost, 41 takes | 10 / 237 | 9 / 237 | 3.80% |
+| Long whispers with Boost, four repeats | 45 / 112 | 45 / 112 | 40.18% |
+
+Lower is better. These are offline development replays with the same standard scoring policy. The first speaker supplied calibration data. The last row repeats one prompt. Results do not establish accuracy for new speakers or live Video capture. Check names, numbers and negations before sending.
+
+
 <a id="progress-across-generations"></a>
 ## Progress Across Generations (SW 1 → SW 2 → SW 2.1 → SW 3)
 
-Word Error Rate (WER) counts words inserted, deleted, or substituted per 100 reference words — **lower is better**. Every SW 2.1, SW 3 Flash, and SW 3 Pro number below was measured locally on the **exact same Windows 11 x64 CPU**, **identical clip manifests**, and **identical text normalization**.
+The following historical tables use a separate Windows benchmark. Compare models within each panel only.
 
 ```mermaid
 xychart-beta
@@ -48,7 +64,7 @@ xychart-beta
 
 ### Complete Benchmark History (SW 1 → SW 2 → SW 2.1 → SW 3 Flash → SW 3 Pro)
 
-| Benchmark | SW 1 | SW 2 / SW 2.1 | **SW 3 Flash** *(Fast `<1s`)* | **SW 3 Pro** *(Default)* | Notes |
+| Benchmark | SW 1 | SW 2 / SW 2.1 | **SW 3 Flash** *(Fast `<1s`)* | **SW 3 Pro** | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
 | **Unseen Faint-Whisper Boost** *(41 clips · 237w)* | N/A | `18.57%` *(44/237 · 24 exact)* | **`9.28%`** *(22/237 · 32 exact)* | **`4.22%`** *(10/237 · **36/41 exact**)* | **4.4× fewer word errors** than SW 2.1 on strictly unseen prompts |
 | **Unseen Long 2-Line Coding Boost** *(4 clips · 112w)* | N/A | `66.96%` *(75/112)* | `72.32%` *(81/112)* | **`40.18%`** *(45/112)* | Multi-sentence coding-agent prompts, strictly unseen |
@@ -88,13 +104,13 @@ xychart-beta
 | Step | Action | What Happens |
 | :---: | --- | --- |
 | **01** | **Press `Ctrl + Space`** | Click into any text field (chat, email, docs, coding agent, terminal) and press your global shortcut. The non-focus-stealing notch drops down from the top of your screen. |
-| **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw while Silent Whisper 3 runs visual and KV-cached acoustic decoding in parallel on CPU. |
+| **02** | **Mouth or softly whisper** | Face your webcam and speak silently or with a faint whisper. MediaPipe tracks your lips + jaw while Silent Whisper 3.5 runs visual and KV-cached acoustic decoding in parallel on CPU. |
 | **03** | **Watch words appear** | Live drafts refine as you finish each phrase. Pause naturally or press the shortcut again to finalize your paragraph. |
 
 ### Built-In Model Selector & Storage Manager
 
-- **First-run onboarding choice:** Pick **Silent Whisper 3 Pro** *(Default &amp; Recommended — best accuracy, ~1.07 GB)* or **Silent Whisper 3 Flash** *(Fast `<1s` CPU response, ~821 MB)* right inside the 3-step setup card.
-- **Bottom sidebar model switcher:** Click the active model chip in the bottom-left sidebar anytime to switch between **Silent Whisper 3 Pro**, **Silent Whisper 3 Flash**, **Silent Whisper 2**, and **Silent Whisper 1**.
+- **First run.** Choose 3.5 for the new lip reader or 3 Flash for a smaller download.
+- **Upgrading.** Your existing choice stays selected. Open the model menu at the bottom of the sidebar and select **Silent Whisper 3.5**. Switching from a complete 3 Pro installation downloads only the two new visual graphs (421 MB).
 - **Incremental downloads &amp; safe deletion:** Switching between **3 Pro** and **3 Flash** only downloads the incremental acoustic model (`~170 MB` or `~447 MB`) because Stage 1B visual weights and SmolLM2-360M are shared. Clicking the trash icon on any installed non-active model safely deletes **only files unique to that model**, preserving shared weights for your active model.
 
 ---
@@ -110,7 +126,8 @@ xychart-beta
 | **Silent Whisper 2** ([HF v2](https://huggingface.co/alisharjeell/SilentWhisper2)) | LoRA fine-tuned 12-layer Conformer + 6-layer Attention Decoder (`sw2_encoder_ctc` + `sw2_decoder_attn`) | Fine-tuned `whisper-tiny.en` (39M, non-KV ONNX) with whisper-band DSP (`180 Hz` HP + `1.5–6.5 kHz` fricative shelf) | Lip + jaw endpointing, joint CTC + Attention beam search, utterance-level audio/visual selection |
 | **Silent Whisper 2.1** ([Plan](docs/silent-whisper-2.1.md)) | Same SW 2 INT8 weights *(frozen control baseline)* | Same SW 2 `tiny.en` moved off the capture thread onto a warm worker pool | Unified monotonic 25 Hz `UniformSampler`, continuous windowed-sinc `StreamingResampler`, monotonic CTC overlap alignment, fair raw-CTC scoring, immutable paragraph history &amp; session cancellation |
 | **Silent Whisper 3 Flash** *(Fast `<1s`)* ([HF v3](https://huggingface.co/alisharjeell/SilentWhisper3)) | **Stage 1B Unified Visual Conformer + 6-layer Attention** trained cleanly from base Auto-AVSR with synchronized 2× T4 DDP, **2-phase warmed 41-class ARPAbet Phoneme CTC**, and **same-speaker long-form stitching** (`0.00%` FP32→INT8 drift) | **Fixed-Prefix KV-Cached `whisper-base.en` (74M INT8 ONNX)** (`encoder` + `decoder_init` + `decoder_step`) trained with exact `[50257, 50362]` label-shift parity + silence/fan negative controls | Parallel visual + Whisper CPU threads (`763 ms` p50 / `1.00s` p95), `< 0.2 ms` **8-class viseme-agreement bystander guard**, automatic SW 3 hybrid overlap alignment |
-| **Silent Whisper 3 Pro** *(Default &amp; Recommended)* ([HF v3](https://huggingface.co/alisharjeell/SilentWhisper3)) | Same **Stage 1B Unified Visual Conformer + 6-layer Attention** *(shared with 3 Flash)* | **Fixed-Prefix KV-Cached `whisper-small.en` (244M INT8 ONNX)** (`encoder` + `decoder_init` + `decoder_step`) with exact prefix parity + silence/fan negatives (`0.00%` FP32→INT8 drift) | Same parallel execution, **8-class viseme-agreement bystander guard** (`18/20` unrelated speakers blocked), `0/17` control-token glitches, `0/11` silence hallucinations |
+| **Silent Whisper 3 Pro** ([HF v3](https://huggingface.co/alisharjeell/SilentWhisper3)) | Same **Stage 1B Unified Visual Conformer + 6-layer Attention** *(shared with 3 Flash)* | **Fixed-Prefix KV-Cached `whisper-small.en` (244M INT8 ONNX)** (`encoder` + `decoder_init` + `decoder_step`) with exact prefix parity + silence/fan negatives (`0.00%` FP32→INT8 drift) | Same parallel execution, **8-class viseme-agreement bystander guard** (`18/20` unrelated speakers blocked), `0/17` control-token glitches, `0/11` silence hallucinations |
+| **Silent Whisper 3.5** *(Recommended)* | Grid1 INT8 visual encoder with merged low-rank updates and Experiment 2 attention decoder | Shares the Pro `small.en` acoustic files | Length-aware English scores, visual-only video captions and optional webcam Boost |
 
 ### Silent Whisper 3 Runtime Pipeline
 
@@ -141,7 +158,8 @@ Every file's byte length and SHA-256 checksum is pinned in [`lipreader/assets.py
 
 | Model ID | Display Name | Visual Weights | Acoustic Weights | Shared English LM | Total Size |
 | --- | --- | --- | --- | --- | ---: |
-| `sw3-pro` *(default)* | **Silent Whisper 3 Pro** | `sw3_encoder_ctc` + `sw3_decoder_attn` (311 MB) | `sw3_small_en_{encoder,decoder_init,decoder_step}` (469 MB) | `smollm2_360m_int8` (367 MB) | **1.07 GB** *(1,151 MB)* |
+| `sw35` *(default)* | **Silent Whisper 3.5** | Grid1 INT8 encoder and matched decoder (421 MB) | Shares 3 Pro small.en | SmolLM2-360M | **1,260 MB** |
+| `sw3-pro` | **Silent Whisper 3 Pro** | `sw3_encoder_ctc` + `sw3_decoder_attn` (311 MB) | `sw3_small_en_{encoder,decoder_init,decoder_step}` (469 MB) | `smollm2_360m_int8` (367 MB) | **1.07 GB** *(1,151 MB)* |
 | `sw3-flash` | **Silent Whisper 3 Flash** | `sw3_encoder_ctc` + `sw3_decoder_attn` (311 MB) | `sw3_base_en_{encoder,decoder_init,decoder_step}` (179 MB) | `smollm2_360m_int8` (367 MB) | **821 MB** *(861 MB)* |
 | `sw2` | **Silent Whisper 2** | `sw2_encoder_ctc` + `sw2_decoder_attn` (311 MB) | `sw2_faint_whisper_{encoder,decoder}` (60 MB) | `smollm2_360m_int8` (367 MB) | **708 MB** *(742 MB)* |
 | `sw1` | **Silent Whisper 1** | `lipread_ctc` (203 MB) | None *(camera-only)* | `smollm2_360m_int8` (367 MB) | **544 MB** *(570 MB)* |
@@ -154,9 +172,9 @@ Every file's byte length and SHA-256 checksum is pinned in [`lipreader/assets.py
 
 **Updating from an older version?** If Update does nothing, quit Silent Whisper from the system tray and run the installer once in the existing folder. [Windows upgrade help](docs/windows-updates.md)
 
-1. Download **`Silent.Whisper_3.0.1_x64-setup.exe`** from [**GitHub Releases (`v3.0.1`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest) (or visit [**kespora.co**](https://kespora.co)).
+1. Download **`Silent.Whisper_3.5.0_x64-setup.exe`** from [**GitHub Releases (`v3.5.0`)**](https://github.com/AliSharjeell/SilentWhisper/releases/latest) (or visit [**kespora.co**](https://kespora.co)).
 2. Run the installer and launch **Silent Whisper** from your Start Menu.
-3. On first launch, choose **Silent Whisper 3 Pro** *(Recommended)* or **Silent Whisper 3 Flash** *(Fast `<1s`)* in the onboarding screen and click **Install** — Silent Whisper automatically installs `uv` (if missing), sets up an isolated Python 3.12 + ONNX runtime in AppData, and pulls your SHA-256 verified bundle with 6-stream parallel downloads from [HuggingFace (`alisharjeell/SilentWhisper3`)](https://huggingface.co/alisharjeell/SilentWhisper3).
+3. Choose **Silent Whisper 3.5** or **3 Flash** and click **Install**. The app sets up its own Python runtime and verifies the model files against SHA-256 hashes.
 4. Future app updates arrive automatically via the built-in **GitHub Releases auto-updater** (checks every 2 hours + manual **Check for updates** in Settings).
 
 ### Option 2: Build from Source
@@ -184,7 +202,8 @@ Double-click **`Start Webcam to Text.cmd`** (or run `.\scripts\install-shortcut.
 | [Silent Whisper 1](https://huggingface.co/alisharjeell/SilentWhisper1) | Archived *(in-app)* | Original camera-only Auto-AVSR CTC + SmolLM2-360M shortlist ranker |
 | [Silent Whisper 2](https://github.com/AliSharjeell/SilentWhisper/releases/tag/v2.0.0) | Released *(in-app)* | LoRA visual Conformer + 6-layer attention decoder, lip+jaw endpointing, initial `tiny.en` Faint Whisper Boost |
 | [Silent Whisper 2.1](docs/silent-whisper-2.1.md) | Integrated into SW 3 | Monotonic 25 Hz sampler, anti-aliased audio resampler, off-thread decode worker, monotonic overlap stitching &amp; safe cancellations |
-| [Silent Whisper 3](https://huggingface.co/alisharjeell/SilentWhisper3) | **Current (Pro &amp; Flash)** | Stage 1B phoneme-guided visual backbone, KV-cached `small.en` (4.22% WER) &amp; `base.en` (`763 ms` CPU), 8-class viseme bystander guard, in-app 4-model switcher &amp; storage manager |
+| [Silent Whisper 3.5](https://huggingface.co/alisharjeell/SilentWhisper3.5) | **Current** | Grid1 lip reader, length-aware English scoring, 3 Pro Boost and Video workspace |
+| [Silent Whisper 3](https://huggingface.co/alisharjeell/SilentWhisper3) | Pro &amp; Flash | Stage 1B phoneme-guided visual backbone, KV-cached `small.en` (4.22% WER) &amp; `base.en` (`763 ms` CPU), 8-class viseme bystander guard, in-app 4-model switcher &amp; storage manager |
 | Silent Whisper 4 | Exploring | GPU/NPU acceleration (DirectML / CoreML), real-world multi-speaker neural AV fusion with partial-drop robustness, macOS &amp; Linux desktop builds, hands-free editing commands |
 
 ---

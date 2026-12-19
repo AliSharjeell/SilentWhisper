@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useEffect, useRef, useState } from "react"
 
-export type ModelId = "sw3-pro" | "sw3-flash" | "sw2" | "sw1"
+export type ModelId = "sw35" | "sw3-pro" | "sw3-flash" | "sw2" | "sw1"
 
 export type ModelInfo = {
   id: ModelId
@@ -34,15 +34,31 @@ export type ModelDownload = {
 
 export const DEFAULT_MODELS: ModelInfo[] = [
   {
-    id: "sw3-pro",
-    name: "Silent Whisper 3 Pro",
-    shortName: "SW 3 Pro",
+    id: "sw35",
+    name: "Silent Whisper 3.5",
+    shortName: "SW 3.5",
     badge: "Recommended",
-    description: "Best accuracy · 4.2% Whisper WER & long coding",
-    repo: "alisharjeell/SilentWhisper3",
+    description: "Grid1 visual model with Pro whisper recognition",
+    repo: "alisharjeell/SilentWhisper3.5",
     installed: false,
     active: false,
     selected: true,
+    totalBytes: 1_260_251_218,
+    missingBytes: 1_260_251_218,
+    uniqueBytes: 0,
+    canDelete: false,
+    supportsFaintWhisper: true,
+  },
+  {
+    id: "sw3-pro",
+    name: "Silent Whisper 3 Pro",
+    shortName: "SW 3 Pro",
+    badge: "Pro",
+    description: "Original 3 Pro visual and whisper models",
+    repo: "alisharjeell/SilentWhisper3",
+    installed: false,
+    active: false,
+    selected: false,
     totalBytes: 1_150_658_157,
     missingBytes: 1_150_658_157,
     uniqueBytes: 0,
@@ -110,7 +126,7 @@ export function formatBytes(bytes: number): string {
 
 export function modelNameFor(id: string | undefined, list: ModelInfo[] = DEFAULT_MODELS): string {
   const hit = list.find(m => m.id === id) || DEFAULT_MODELS.find(m => m.id === id)
-  return hit ? hit.name : "Silent Whisper 3 Pro"
+  return hit ? hit.name : "Silent Whisper 3.5"
 }
 
 export type Preferences = {
@@ -259,7 +275,7 @@ const DEFAULT_UPDATE: AppUpdate = {
 
 export function useEngine() {
   const [settings, setSettings] = useState<Preferences>({
-    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: true, model: "sw3-pro",
+    shortcut: "", camera: 0, microphone: "", whisper: false, faintWhisper: true, model: "sw35",
     mirror: true, theme: "dark", vocabulary: [], unloadMinutes: 5, autoUpdate: true
   })
   const [engine, setEngine] = useState<Engine>({
@@ -267,7 +283,7 @@ export function useEngine() {
     downloading: false, stage: "", downloadFile: "", downloadPct: 0, downloadDone: 0, downloadTotal: 0,
     downloadSpeed: 0, downloadEta: null, onboardingError: null, repo: "alisharjeell/SilentWhisper3",
     mode: "", stopping: false, replay: false, failure: null,
-    modelId: "sw3-pro", modelName: "Silent Whisper 3 Pro", models: DEFAULT_MODELS, modelDownload: null
+    modelId: "sw35", modelName: "Silent Whisper 3.5", models: DEFAULT_MODELS, modelDownload: null
   })
   const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] })
   const [captureSources, setCaptureSources] = useState<CaptureSources>({ monitors: [], windows: [] })
@@ -314,7 +330,7 @@ export function useEngine() {
         break
       case "models": {
         const list = Array.isArray(event.models) && event.models.length > 0 ? event.models : DEFAULT_MODELS
-        const activeId = event.activeModel || "sw3-pro"
+        const activeId = event.activeModel || "sw35"
         setEngine(s => ({
           ...s,
           modelId: activeId,
@@ -398,7 +414,7 @@ export function useEngine() {
         break
       case "ready":
         setEngine(s => {
-          const nextId = event.modelId || s.modelId || "sw3-pro"
+          const nextId = event.modelId || s.modelId || "sw35"
           return {
             ...s,
             ready: true,
@@ -480,11 +496,11 @@ export function useEngine() {
     }
   }, () => {
     invoke<{settings: Preferences, engine: Engine, devices?: Devices, update?: AppUpdate}>("snapshot").then(snapshot => {
-      setSettings({ ...snapshot.settings, model: snapshot.settings.model || "sw3-pro" })
+      setSettings({ ...snapshot.settings, model: snapshot.settings.model || "sw35" })
       const models = Array.isArray(snapshot.engine.models) && snapshot.engine.models.length > 0
         ? snapshot.engine.models
         : DEFAULT_MODELS
-      const modelId = snapshot.engine.modelId || snapshot.settings.model || "sw3-pro"
+      const modelId = snapshot.engine.modelId || snapshot.settings.model || "sw35"
       setEngine({
         ...snapshot.engine,
         modelId,
@@ -523,7 +539,7 @@ export function useEngine() {
     invoke("correct", {text}).catch(error => setNotice(String(error)))
   }
   function installModels(modelId?: string) {
-    const chosen = modelId || engine.modelId || "sw3-pro"
+    const chosen = modelId || engine.modelId || "sw35"
     setEngine(s => ({
       ...s,
       downloading: true,

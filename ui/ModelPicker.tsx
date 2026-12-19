@@ -50,7 +50,7 @@ export function ModelPicker({ session: s }: { session: Session }) {
     return () => window.clearTimeout(timer)
   }, [confirmDelete])
 
-  const modelName = e.modelName || "Silent Whisper 3 Pro"
+  const modelName = e.modelName || "Silent Whisper 3.5"
   const modelSubtitle = dl
     ? `Downloading ${dl.modelName.replace("Silent Whisper ", "SW ")} · ${dl.pct}%`
     : e.failure
@@ -96,7 +96,7 @@ export function ModelPicker({ session: s }: { session: Session }) {
               const isDownloading = dl?.modelId === m.id
               const isConfirming = confirmDelete === m.id
               const freeLabel = m.uniqueBytes > 0 ? formatBytes(m.uniqueBytes) : "files"
-              const badgeAccent = m.id === "sw3-pro"
+              const badgeAccent = m.id === "sw35"
 
               return (
                 <div

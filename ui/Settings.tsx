@@ -131,7 +131,7 @@ export function Settings({session:s}: {session:Session}) {
       </Row>
       <Row icon={<Mic/>} label="Faint Whisper Boost · Audio-Visual"
         hint={s.engine.modelId === "sw1"
-          ? "Unavailable on Silent Whisper 1 (camera-only). Switch to SW 3 Pro, 3 Flash, or SW 2 to enable."
+          ? "Unavailable on Silent Whisper 1 (camera-only). Switch to SW 3.5, 3 Pro, 3 Flash, or SW 2 to enable."
           : "On by default. Fuses local faint whispers with lip & jaw reading. Turn off for camera-only mode."}>
         <Switch aria-label="Faint Whisper Boost"
           checked={s.engine.modelId !== "sw1" && !!s.settings.faintWhisper}

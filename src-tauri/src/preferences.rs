@@ -16,11 +16,11 @@ fn default_faint_whisper() -> bool {
 }
 
 pub fn default_model() -> String {
-    "sw3-pro".into()
+    "sw35".into()
 }
 
 pub fn valid_model_id(id: &str) -> bool {
-    matches!(id, "sw3-pro" | "sw3-flash" | "sw2" | "sw1")
+    matches!(id, "sw35" | "sw3-pro" | "sw3-flash" | "sw2" | "sw1")
 }
 
 #[derive(Clone, Deserialize, Serialize)]

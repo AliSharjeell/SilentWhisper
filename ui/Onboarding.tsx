@@ -24,18 +24,18 @@ function etaLabel(sec: number | null) {
 type StepState = "done" | "active" | "pending"
 
 const ONBOARDING_TIERS: {
-  id: Extract<ModelId, "sw3-pro" | "sw3-flash">
+  id: Extract<ModelId, "sw35" | "sw3-flash">
   title: string
   badge: string
   meta: string
   detail: string
 }[] = [
   {
-    id: "sw3-pro",
-    title: "Silent Whisper 3 Pro",
+    id: "sw35",
+    title: "Silent Whisper 3.5",
     badge: "Recommended",
-    meta: "4.2% Whisper WER · Best for coding",
-    detail: "Highest accuracy · ~1.07 GB",
+    meta: "Grid1 lip reading + Pro Boost",
+    detail: "Recommended for silent dictation",
   },
   {
     id: "sw3-flash",
@@ -48,8 +48,8 @@ const ONBOARDING_TIERS: {
 
 export function Onboarding({ session: s }: { session: Session }) {
   const e = s.engine
-  const [chosenModel, setChosenModel] = useState<"sw3-pro" | "sw3-flash">(
-    e.modelId === "sw3-flash" ? "sw3-flash" : "sw3-pro",
+  const [chosenModel, setChosenModel] = useState<"sw35" | "sw3-flash">(
+    e.modelId === "sw3-flash" ? "sw3-flash" : "sw35",
   )
 
   const catalog = e.models.length > 0 ? e.models : DEFAULT_MODELS
@@ -121,13 +121,13 @@ export function Onboarding({ session: s }: { session: Session }) {
     <div className="onboarding">
       <div className="onboarding-card">
         <img className="onboarding-logo" src={logoUrl} alt="Silent Whisper" width={56} height={56} />
-        <h2>Set up Silent Whisper 3</h2>
+        <h2>Set up Silent Whisper 3.5</h2>
         <p className="onboarding-sub">
           Everything installs automatically — runs 100% locally on your CPU with zero cloud calls.
           Switch models anytime from the sidebar.
         </p>
 
-        <div className="onboarding-models" role="radiogroup" aria-label="Choose Silent Whisper 3 model">
+        <div className="onboarding-models" role="radiogroup" aria-label="Choose your model">
           {ONBOARDING_TIERS.map(tier => {
             const selected = chosenModel === tier.id
             const entry = catalog.find(m => m.id === tier.id)
@@ -143,9 +143,9 @@ export function Onboarding({ session: s }: { session: Session }) {
                 onClick={() => setChosenModel(tier.id)}
               >
                 <div className="onboarding-tier-head">
-                  <strong>{tier.id === "sw3-pro" ? "3 Pro" : "3 Flash"}</strong>
-                  <span className={"model-badge" + (tier.id === "sw3-pro" ? " accent" : "")}>
-                    {tier.id === "sw3-pro" ? <Sparkles size={11} /> : <Zap size={11} />}
+                  <strong>{tier.id === "sw35" ? "3.5" : "3 Flash"}</strong>
+                  <span className={"model-badge" + (tier.id === "sw35" ? " accent" : "")}>
+                    {tier.id === "sw35" ? <Sparkles size={11} /> : <Zap size={11} />}
                     {tier.badge}
                   </span>
                 </div>
@@ -210,7 +210,7 @@ export function Onboarding({ session: s }: { session: Session }) {
 
         <div className="onboarding-meta">
           <span>
-            <ShieldCheck size={14} /> SHA-256 verified · {e.repo || "alisharjeell/SilentWhisper3"}
+            <ShieldCheck size={14} /> SHA-256 verified · {chosenMeta.repo}
           </span>
         </div>
 

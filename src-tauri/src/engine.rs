@@ -13,12 +13,13 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const HF_REPO: &str = "alisharjeell/SilentWhisper3";
+const HF_REPO: &str = "alisharjeell/SilentWhisper3.5";
 const MODEL_BYTES_PRO: u64 = 1_150_658_157;
 const MODEL_BYTES_FLASH: u64 = 860_795_894;
 
 fn model_display_name(id: &str) -> &'static str {
     match id {
+        "sw35" => "Silent Whisper 3.5",
         "sw3-pro" => "Silent Whisper 3 Pro",
         "sw3-flash" => "Silent Whisper 3 Flash",
         "sw2" => "Silent Whisper 2",
@@ -29,6 +30,7 @@ fn model_display_name(id: &str) -> &'static str {
 
 fn estimated_model_bytes(id: &str) -> u64 {
     match id {
+        "sw35" => 1_260_251_218,
         "sw3-flash" => MODEL_BYTES_FLASH,
         _ => MODEL_BYTES_PRO,
     }
@@ -280,7 +282,7 @@ impl Engine {
 
     pub fn info(&self) -> Value {
         let mid = if self.model_id.is_empty() {
-            "sw3-pro"
+            "sw35"
         } else {
             self.model_id.as_str()
         };
